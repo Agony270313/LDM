@@ -4,8 +4,20 @@ fn default_language() -> String {
     "en".to_string()
 }
 
-fn default_auto_check() -> bool {
+fn default_true() -> bool {
     true
+}
+
+fn default_false() -> bool {
+    false
+}
+
+fn default_max_concurrent() -> usize {
+    3
+}
+
+fn default_post_action() -> String {
+    "sound".to_string()
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -75,8 +87,18 @@ pub struct AppSettings {
     pub speed_limit_kbps: u64,
     #[serde(default = "default_language")]
     pub language: String,
-    #[serde(default = "default_auto_check")]
+    #[serde(default = "default_true")]
     pub auto_check_updates: bool,
+    #[serde(default = "default_true")]
+    pub minimize_to_tray: bool,
+    #[serde(default = "default_false")]
+    pub launch_on_startup: bool,
+    #[serde(default = "default_max_concurrent")]
+    pub max_concurrent: usize,
+    #[serde(default = "default_false")]
+    pub categorize_by_type: bool,
+    #[serde(default = "default_post_action")]
+    pub post_action: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

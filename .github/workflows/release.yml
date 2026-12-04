@@ -41,6 +41,8 @@ jobs:
           "$pHash  LDM-Windows-x64.exe" | Set-Content -Encoding ascii "release-out/LDM-Windows-x64.exe.sha256"
 
           Compress-Archive -Path "extension/*" -DestinationPath "release-out/LDM-Browser-Extension.zip" -Force
+          $eHash = (Get-FileHash "release-out/LDM-Browser-Extension.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$eHash  LDM-Browser-Extension.zip" | Set-Content -Encoding ascii "release-out/LDM-Browser-Extension.zip.sha256"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2

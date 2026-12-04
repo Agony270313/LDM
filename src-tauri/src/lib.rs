@@ -1,13 +1,14 @@
 mod bridge;
 mod engine;
 mod models;
+mod system;
 mod updater;
 
 use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
 
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State, WindowEvent};
 
 use crate::engine::DownloadManager;
 use crate::models::{AppSettings, DownloadItem, ProbeResult, RequestHeaders, UpdateInfo};
@@ -24,6 +25,19 @@ fn get_app_version() -> String {
 #[tauri::command]
 fn get_bridge_port() -> u16 {
     bridge::BRIDGE_PORT
+}
+
+#[tauri::command]
+async fn pick_folder(initial_dir: Option<String>) -> Result<Option<String>, String> {
+    let mut dialog = rfd::AsyncFileDialog::new();
+    if let Some(dir) = initial_dir {
+        let p = Path::new(&dir);
+        if p.exists() {
+            dialog = dialog.set_directory(p);
+        }
+    }
+    let picked = dialog.pick_folder().await;
+    Ok(picked.map(|h| h.path().to_string_lossy().to_string()))
 }
 
 #[tauri::command]
@@ -59,8 +73,22 @@ async fn add_download(
 }
 
 #[tauri::command]
-async fn pause_download(state: State<'_, AppState>, id: String) -> Result<(), String> {
-    state.manager.pause_download(&id).await
+async fn add_batch_downloads(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    urls: Vec<String>,
+    save_dir: Option<String>,
+    connections: Option<usize>,
+) -> Result<(usize, usize), String> {
+    state
+        .manager
+        .add_batch_downloads(app, urls, save_dir, connections)
+        .await
+}
+
+#[tauri::command]
+async fn pause_download(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<(), String> {
+    state.manager.pause_download(app, &id).await
 }
 
 #[tauri::command]
@@ -70,20 +98,22 @@ async fn resume_download(app: AppHandle, state: State<'_, AppState>, id: String)
 
 #[tauri::command]
 async fn remove_download(
+    app: AppHandle,
     state: State<'_, AppState>,
     id: String,
     delete_file: bool,
 ) -> Result<(), String> {
-    state.manager.remove_download(&id, delete_file).await
+    state.manager.remove_download(app, &id, delete_file).await
 }
 
 #[tauri::command]
 async fn update_download_url(
+    app: AppHandle,
     state: State<'_, AppState>,
     id: String,
     url: String,
 ) -> Result<DownloadItem, String> {
-    state.manager.update_download_url(&id, url).await
+    state.manager.update_download_url(app, &id, url).await
 }
 
 #[tauri::command]
@@ -97,8 +127,20 @@ async fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, String>
 }
 
 #[tauri::command]
-async fn save_settings(state: State<'_, AppState>, settings: AppSettings) -> Result<AppSettings, String> {
-    state.manager.update_settings(settings).await
+async fn save_settings(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    settings: AppSettings,
+) -> Result<AppSettings, String> {
+    let saved = state.manager.update_settings(settings).await?;
+    state.manager.schedule_queue(app).await;
+    Ok(saved)
+}
+
+#[tauri::command]
+async fn execute_post_action(state: State<'_, AppState>, action: String) -> Result<(), String> {
+    state.manager.reset_power_post_action().await;
+    system::execute_power_action(&action)
 }
 
 #[tauri::command]
@@ -166,23 +208,41 @@ fn open_file(path: String) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let start_minimized = std::env::args().any(|a| a == "--minimized");
     let manager = Arc::new(DownloadManager::new());
     let ticker_manager = Arc::clone(&manager);
     let bridge_manager = Arc::clone(&manager);
+    let close_manager = Arc::clone(&manager);
 
     tauri::Builder::default()
         .manage(AppState { manager })
         .setup(move |app| {
+            let _ = system::setup_tray(app.handle());
+            if start_minimized {
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.hide();
+                }
+            }
             ticker_manager.spawn_ticker(app.handle().clone());
             bridge::spawn_bridge(app.handle().clone(), bridge_manager);
             Ok(())
         })
+        .on_window_event(move |window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if close_manager.should_minimize_to_tray() {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             get_app_version,
             get_bridge_port,
+            pick_folder,
             list_downloads,
             probe_url,
             add_download,
+            add_batch_downloads,
             pause_download,
             resume_download,
             remove_download,
@@ -190,6 +250,7 @@ pub fn run() {
             clear_completed,
             get_settings,
             save_settings,
+            execute_post_action,
             check_for_updates,
             install_update,
             open_in_folder,

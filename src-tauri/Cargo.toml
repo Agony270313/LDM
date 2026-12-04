@@ -1,6 +1,6 @@
 [package]
 name = "ldm"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 
 [lib]
@@ -11,7 +11,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util", "net"] }
@@ -21,3 +21,4 @@ uuid = { version = "1", features = ["v4"] }
 dirs = "5"
 url = "2"
 sha2 = "0.10"
+rfd = "0.15"

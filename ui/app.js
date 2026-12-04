@@ -21,8 +21,10 @@ const I18N = {
     btn_new: "New Download",
     btn_add_link: "Add Link",
     btn_probe: "Check",
+    btn_browse: "Browse",
     btn_cancel: "Cancel",
     btn_start: "Start Download",
+    btn_start_batch: (n) => `Queue ${n} Downloads`,
     btn_save: "Save",
     btn_check_update: "Check for Updates",
     btn_checking: "Checking...",
@@ -31,14 +33,16 @@ const I18N = {
     btn_installing: "Downloading update...",
     btn_update_resume: "Update & Resume",
     btn_remove: "Remove",
+    btn_run_now: "Run Now",
     search_ph: "Search file name or URL...",
     name_ph: "Auto-detected",
     empty_kicker: "QUEUE EMPTY",
     empty_title_lead: "Start parallel",
     empty_title_em: "downloads.",
-    empty_desc: "Click the button to add a URL, or press Ctrl+V anywhere to paste a link directly.",
+    empty_desc: "Click the button to add one or more URLs, or press Ctrl+V anywhere to paste links directly.",
     side_speed: "Live Speed",
     side_limit: "Speed Limit",
+    side_after: "When All Done",
     side_folder: "Save Folder",
     stat_active: "Active",
     stat_total: "Downloaded",
@@ -46,7 +50,11 @@ const I18N = {
     stat_conns: "Connections",
     limit_unlimited: "Off",
     limit_unlimited_long: "Unlimited",
-    sc_paste: "Paste URL",
+    pa_none: "Off",
+    pa_sound: "Sound",
+    pa_sleep: "Sleep",
+    pa_shutdown: "Off PC",
+    sc_paste: "Paste URL(s)",
     sc_new: "New download",
     sc_settings: "Settings",
     dlg_add_title: "New Download",
@@ -55,14 +63,22 @@ const I18N = {
     dlg_url_title: "Update Download Link",
     dlg_url_hint: "Paste a fresh URL to resume this download from where it stopped.",
     dlg_remove_title: "Remove Download",
-    lbl_url: "Download URL",
+    dlg_power_title: "All Downloads Complete",
+    lbl_url: "Download URL(s) - one per line",
     lbl_filename: "File Name",
     lbl_folder: "Save Folder",
     lbl_connections: "Parallel Connections",
     lbl_language: "Language / Dil",
     lbl_default_dir: "Default Save Folder",
-    lbl_default_conns: "Default Parts (1-32)",
-    lbl_speed_kbps: "Speed Limit (KB/s, 0 = off)",
+    lbl_default_conns: "Parts (1-32)",
+    lbl_max_conc: "Queue (1-10)",
+    lbl_speed_kbps: "Limit (KB/s)",
+    lbl_tray: "Minimize to tray on close",
+    desc_tray: "Keeps browser extension capture active in background",
+    lbl_startup: "Launch on Windows startup",
+    desc_startup: "Starts quietly in the system tray when you sign in",
+    lbl_categorize: "Auto-sort by file type",
+    desc_categorize: "Groups into Archives, Videos, Music, Programs, Documents, Images",
     lbl_auto_update: "Auto-check for updates",
     desc_auto_update: "Checks GitHub Releases on startup",
     lbl_new_url: "New URL",
@@ -81,7 +97,6 @@ const I18N = {
     lead_error: "Attention",
     em_error: "needed.",
     items_count: (n) => `${n} ${n === 1 ? "item" : "items"}`,
-    active_count: (n) => `${n} ${n === 1 ? "download" : "downloads"}`,
     files_count: (n) => `${n} ${n === 1 ? "file" : "files"}`,
     parts_count: (n) => `${n} ${n === 1 ? "part" : "parts"}`,
     st_downloading: "ACTIVE",
@@ -98,11 +113,14 @@ const I18N = {
     eta_prefix: "ETA",
     resumable: "Resumable",
     restart_only: "Starts over",
+    queued_hint: "Waiting in queue",
     probe_checking: "Checking link...",
     probe_unknown: "Unknown size",
     probe_range: "Parallel supported",
     probe_single: "Single stream",
+    batch_detected: (n) => `${n} URLs ready for batch queue`,
     toast_started: "Download started",
+    toast_batch: (ok, fail) => fail > 0 ? `Added ${ok} downloads (${fail} failed)` : `Added ${ok} downloads to queue`,
     toast_saved: "Settings saved",
     toast_limit_off: "Speed limit removed",
     toast_limit_set: (v) => `Speed limit: ${v}`,
@@ -111,12 +129,15 @@ const I18N = {
     toast_removed_list: "Removed from list",
     toast_cleared: "Completed downloads cleared",
     toast_from_browser: (name) => `Captured from browser: ${name}`,
+    toast_all_done: "All downloads completed",
     update_pill: (v) => `Update v${v}`,
     update_up_to_date: (v) => `Up to date (v${v})`,
     update_available_line: (cur, lat, sz) => `v${cur} -> v${lat}${sz ? ` · ${sz}` : ""}`,
     update_no_asset: "No Windows executable found in this release.",
     update_no_notes: "No release notes provided.",
     update_applying: "Verifying checksum and restarting...",
+    power_sleep: (s) => `PC will enter Sleep mode in ${s}s.`,
+    power_shutdown: (s) => `PC will shut down in ${s}s.`,
     eta_s: (s) => `${s}s`,
     eta_m: (m, s) => `${m}m ${s}s`,
     eta_h: (h, m) => `${h}h ${m}m`,
@@ -132,8 +153,10 @@ const I18N = {
     btn_new: "Yeni İndirme",
     btn_add_link: "Link Ekle",
     btn_probe: "Kontrol Et",
+    btn_browse: "Gözat",
     btn_cancel: "Vazgeç",
     btn_start: "İndirmeyi Başlat",
+    btn_start_batch: (n) => `${n} Linki Sıraya Ekle`,
     btn_save: "Kaydet",
     btn_check_update: "Güncelleme Kontrol Et",
     btn_checking: "Kontrol ediliyor...",
@@ -142,14 +165,16 @@ const I18N = {
     btn_installing: "Güncelleme indiriliyor...",
     btn_update_resume: "Güncelle ve Devam Et",
     btn_remove: "Kaldır",
+    btn_run_now: "Şimdi Uygula",
     search_ph: "Dosya adı veya link ara...",
     name_ph: "Otomatik algılanır",
     empty_kicker: "SIRA BOŞ",
     empty_title_lead: "Paralel indirmeye",
     empty_title_em: "başla.",
-    empty_desc: "Link eklemek için butona bas veya herhangi bir yerde Ctrl+V ile doğrudan yapıştır.",
+    empty_desc: "Tek veya birden fazla link eklemek için butona bas ya da Ctrl+V ile doğrudan yapıştır.",
     side_speed: "Anlık Hız",
     side_limit: "Hız Limiti",
+    side_after: "Hepsi Bitince",
     side_folder: "Kayıt Klasörü",
     stat_active: "Aktif",
     stat_total: "Toplam inen",
@@ -157,6 +182,10 @@ const I18N = {
     stat_conns: "Bağlantı",
     limit_unlimited: "Sınırsız",
     limit_unlimited_long: "Sınırsız",
+    pa_none: "Yok",
+    pa_sound: "Ses",
+    pa_sleep: "Uyut",
+    pa_shutdown: "Kapat",
     sc_paste: "Panodan link ekle",
     sc_new: "Yeni indirme",
     sc_settings: "Ayarlar",
@@ -166,14 +195,22 @@ const I18N = {
     dlg_url_title: "Linki Güncelle",
     dlg_url_hint: "Süresi dolan linkin yerine yeni adresi yapıştır, indirme kaldığı bayttan devam eder.",
     dlg_remove_title: "İndirmeyi Kaldır",
-    lbl_url: "İndirme Bağlantısı",
+    dlg_power_title: "Tüm İndirmeler Tamamlandı",
+    lbl_url: "İndirme Bağlantıları - her satıra bir link",
     lbl_filename: "Dosya Adı",
     lbl_folder: "Kayıt Klasörü",
     lbl_connections: "Paralel Bağlantı",
     lbl_language: "Dil / Language",
     lbl_default_dir: "Varsayılan Kayıt Klasörü",
-    lbl_default_conns: "Varsayılan Parça (1-32)",
-    lbl_speed_kbps: "Hız Limiti (KB/s, 0 = sınırsız)",
+    lbl_default_conns: "Parça (1-32)",
+    lbl_max_conc: "Kuyruk (1-10)",
+    lbl_speed_kbps: "Limit (KB/s)",
+    lbl_tray: "Kapatınca sistem tepsisine gizle",
+    desc_tray: "Tarayıcı eklentisi arka planda yakalamaya devam eder",
+    lbl_startup: "Windows açılışında başlat",
+    desc_startup: "Oturum açınca tepside sessizce başlar",
+    lbl_categorize: "Dosya türüne göre klasörle",
+    desc_categorize: "Archives, Videos, Music, Programs, Documents, Images altına ayırır",
     lbl_auto_update: "Otomatik güncelleme kontrolü",
     desc_auto_update: "Açılışta GitHub Releases üzerinden kontrol eder",
     lbl_new_url: "Yeni Bağlantı",
@@ -192,7 +229,6 @@ const I18N = {
     lead_error: "Kontrol",
     em_error: "gerekiyor.",
     items_count: (n) => `${n} kayıt`,
-    active_count: (n) => `${n} indirme`,
     files_count: (n) => `${n} dosya`,
     parts_count: (n) => `${n} parça`,
     st_downloading: "AKTİF",
@@ -209,11 +245,14 @@ const I18N = {
     eta_prefix: "Kalan",
     resumable: "Kaldığı yerden devam eder",
     restart_only: "Baştan başlar",
+    queued_hint: "Sırada bekliyor",
     probe_checking: "Bağlantı kontrol ediliyor...",
     probe_unknown: "Boyut bilinmiyor",
     probe_range: "Paralel destekli",
     probe_single: "Tek bağlantı",
+    batch_detected: (n) => `${n} link toplu kuyruğa hazır`,
     toast_started: "İndirme başlatıldı",
+    toast_batch: (ok, fail) => fail > 0 ? `${ok} indirme eklendi (${fail} hatalı)` : `${ok} indirme sıraya eklendi`,
     toast_saved: "Ayarlar kaydedildi",
     toast_limit_off: "Hız limiti kaldırıldı",
     toast_limit_set: (v) => `Hız limiti: ${v}`,
@@ -222,12 +261,15 @@ const I18N = {
     toast_removed_list: "Listeden kaldırıldı",
     toast_cleared: "Tamamlananlar temizlendi",
     toast_from_browser: (name) => `Tarayıcıdan yakalandı: ${name}`,
+    toast_all_done: "Tüm indirmeler tamamlandı",
     update_pill: (v) => `v${v} Güncelle`,
     update_up_to_date: (v) => `Güncel (v${v})`,
     update_available_line: (cur, lat, sz) => `v${cur} -> v${lat}${sz ? ` · ${sz}` : ""}`,
     update_no_asset: "Bu sürümde Windows çalıştırılabilir dosyası bulunamadı.",
     update_no_notes: "Sürüm notu eklenmemiş.",
     update_applying: "SHA-256 doğrulanıyor ve yeniden başlatılıyor...",
+    power_sleep: (s) => `Bilgisayar ${s} saniye içinde uykuya geçecek.`,
+    power_shutdown: (s) => `Bilgisayar ${s} saniye içinde kapanacak.`,
     eta_s: (s) => `${s} sn`,
     eta_m: (m, s) => `${m} dk ${s} sn`,
     eta_h: (h, m) => `${h} sa ${m} dk`,
@@ -238,16 +280,23 @@ const state = {
   downloads: [],
   filter: "all",
   search: "",
-  version: "0.1.0",
+  version: "0.3.0",
   updateInfo: null,
   pendingHeaders: null,
   lastStructureKey: "",
+  powerTimer: null,
+  pendingPowerAction: null,
   settings: {
     default_dir: "",
     default_connections: 8,
     speed_limit_kbps: 0,
     language: "en",
     auto_check_updates: true,
+    minimize_to_tray: true,
+    launch_on_startup: false,
+    max_concurrent: 3,
+    categorize_by_type: false,
+    post_action: "sound",
   },
   speedHistory: new Array(48).fill(0),
 };
@@ -284,6 +333,7 @@ const els = {
   statDoneCount: document.getElementById("statDoneCount"),
   statDefConn: document.getElementById("statDefConn"),
   limitLabel: document.getElementById("limitLabel"),
+  postActionLabel: document.getElementById("postActionLabel"),
   statusDir: document.getElementById("statusDir"),
   speedCanvas: document.getElementById("speedCanvas"),
   toast: document.getElementById("toast"),
@@ -295,16 +345,23 @@ const els = {
   addDialog: document.getElementById("addDialog"),
   addForm: document.getElementById("addForm"),
   urlInput: document.getElementById("urlInput"),
+  nameFieldWrap: document.getElementById("nameFieldWrap"),
   nameInput: document.getElementById("nameInput"),
   dirInput: document.getElementById("dirInput"),
+  browseAddDirBtn: document.getElementById("browseAddDirBtn"),
   probeBtn: document.getElementById("probeBtn"),
   probeInfo: document.getElementById("probeInfo"),
   startDownloadBtn: document.getElementById("startDownloadBtn"),
   settingsDialog: document.getElementById("settingsDialog"),
   settingsForm: document.getElementById("settingsForm"),
   setDirInput: document.getElementById("setDirInput"),
+  browseSetDirBtn: document.getElementById("browseSetDirBtn"),
   setConnInput: document.getElementById("setConnInput"),
+  setConcInput: document.getElementById("setConcInput"),
   setLimitInput: document.getElementById("setLimitInput"),
+  setMinimizeTray: document.getElementById("setMinimizeTray"),
+  setStartup: document.getElementById("setStartup"),
+  setCategorize: document.getElementById("setCategorize"),
   setAutoCheck: document.getElementById("setAutoCheck"),
   settingsUpdateStatus: document.getElementById("settingsUpdateStatus"),
   bridgeInfo: document.getElementById("bridgeInfo"),
@@ -323,6 +380,10 @@ const els = {
   removeTargetId: document.getElementById("removeTargetId"),
   removeFileName: document.getElementById("removeFileName"),
   removeDeleteDisk: document.getElementById("removeDeleteDisk"),
+  powerDialog: document.getElementById("powerDialog"),
+  powerCountdownText: document.getElementById("powerCountdownText"),
+  cancelPowerBtn: document.getElementById("cancelPowerBtn"),
+  runPowerNowBtn: document.getElementById("runPowerNowBtn"),
 };
 
 let toastTimer = null;
@@ -333,6 +394,51 @@ function showToast(msg) {
   toastTimer = setTimeout(() => {
     els.toast.classList.remove("show");
   }, 2800);
+}
+
+function playCompleteChime() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const notes = [587.33, 880.0];
+    notes.forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = freq;
+      const start = ctx.currentTime + i * 0.11;
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.exponentialRampToValueAtTime(0.09, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.28);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.3);
+    });
+  } catch {}
+}
+
+function parseInputUrls() {
+  return els.urlInput.value
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter((s) => s.startsWith("http://") || s.startsWith("https://"));
+}
+
+function updateAddModeUi() {
+  const urls = parseInputUrls();
+  const t = dict();
+  const isBatch = urls.length > 1;
+  els.nameFieldWrap.hidden = isBatch;
+  els.probeBtn.disabled = isBatch;
+  if (isBatch) {
+    els.probeInfo.textContent = t.batch_detected(urls.length);
+    els.probeInfo.className = "probe-info mono ok";
+    els.startDownloadBtn.textContent = t.btn_start_batch(urls.length);
+  } else {
+    els.startDownloadBtn.textContent = t.btn_start;
+  }
 }
 
 function formatBytes(bytes) {
@@ -443,16 +549,24 @@ function drawSparkline() {
 
 function updateSummary(totalSpeedBps = 0) {
   const t = dict();
-  const counts = { all: 0, downloading: 0, paused: 0, completed: 0, error: 0 };
+  const counts = { all: 0, downloading: 0, running: 0, paused: 0, completed: 0, error: 0 };
   let totalBytes = 0;
 
   for (const item of state.downloads) {
     counts.all += 1;
     totalBytes += item.downloaded || 0;
-    if (item.status === "downloading" || item.status === "queued") counts.downloading += 1;
-    else if (item.status === "paused") counts.paused += 1;
-    else if (item.status === "completed") counts.completed += 1;
-    else if (item.status === "error") counts.error += 1;
+    if (item.status === "downloading") {
+      counts.downloading += 1;
+      counts.running += 1;
+    } else if (item.status === "queued") {
+      counts.downloading += 1;
+    } else if (item.status === "paused") {
+      counts.paused += 1;
+    } else if (item.status === "completed") {
+      counts.completed += 1;
+    } else if (item.status === "error") {
+      counts.error += 1;
+    }
   }
 
   els.countAll.textContent = counts.all;
@@ -461,7 +575,7 @@ function updateSummary(totalSpeedBps = 0) {
   els.countCompleted.textContent = counts.completed;
   els.countError.textContent = counts.error;
 
-  els.statActive.textContent = t.active_count(counts.downloading);
+  els.statActive.textContent = `${counts.running} / ${state.settings.max_concurrent || 3}`;
   els.statTotalBytes.textContent = formatBytes(totalBytes);
   els.statDoneCount.textContent = t.files_count(counts.completed);
   els.tbSpeed.textContent = formatSpeed(totalSpeedBps);
@@ -498,7 +612,9 @@ function buildMetaLine(d, pct) {
   if (d.status === "downloading") {
     metaParts.push(formatSpeed(d.speed_bps));
     metaParts.push(`${t.eta_prefix} ${formatEta(d.eta_secs)}`);
-    metaParts.push(t.parts_count(d.connections));
+    metaParts.push(t.parts_count(d.chunks?.length || d.connections));
+  } else if (d.status === "queued") {
+    metaParts.push(t.queued_hint);
   } else if (d.status === "paused") {
     metaParts.push(d.supports_range ? t.resumable : t.restart_only);
   }
@@ -644,14 +760,19 @@ function openAddDialog(prefillUrl = "", prefillName = "", headers = null) {
   selectConnRadio(state.settings.default_connections);
   els.probeInfo.textContent = "";
   els.probeInfo.className = "probe-info mono";
+  updateAddModeUi();
   els.addDialog.showModal();
-  if (prefillUrl) runProbe();
+  if (prefillUrl && parseInputUrls().length === 1) runProbe();
 }
 
 async function runProbe() {
+  const urls = parseInputUrls();
+  if (urls.length !== 1) {
+    updateAddModeUi();
+    return;
+  }
   const t = dict();
-  const url = els.urlInput.value.trim();
-  if (!url) return;
+  const url = urls[0];
   els.probeInfo.textContent = t.probe_checking;
   els.probeInfo.className = "probe-info mono";
   els.probeBtn.disabled = true;
@@ -672,6 +793,16 @@ async function runProbe() {
   }
 }
 
+function postActionDisplay(val) {
+  const t = dict();
+  switch (val) {
+    case "sound": return t.pa_sound;
+    case "sleep": return t.pa_sleep;
+    case "shutdown": return t.pa_shutdown;
+    default: return t.pa_none;
+  }
+}
+
 function applySettingsToUi() {
   const t = dict();
   els.statusDir.textContent = state.settings.default_dir;
@@ -683,11 +814,64 @@ function applySettingsToUi() {
   for (const r of document.querySelectorAll('input[name="quickLimit"]')) {
     r.checked = Number(r.value) === kbps;
   }
+
+  const pa = state.settings.post_action || "none";
+  els.postActionLabel.textContent = postActionDisplay(pa);
+  for (const r of document.querySelectorAll('input[name="postAction"]')) {
+    r.checked = r.value === pa;
+  }
+
   for (const r of document.querySelectorAll('input[name="langChoice"]')) {
     r.checked = r.value === state.settings.language;
   }
+  els.setMinimizeTray.checked = Boolean(state.settings.minimize_to_tray);
+  els.setStartup.checked = Boolean(state.settings.launch_on_startup);
+  els.setCategorize.checked = Boolean(state.settings.categorize_by_type);
   els.setAutoCheck.checked = Boolean(state.settings.auto_check_updates);
   els.settingsUpdateStatus.textContent = `v${state.version}`;
+}
+
+function startPowerCountdown(action) {
+  clearInterval(state.powerTimer);
+  state.pendingPowerAction = action;
+  let secs = 30;
+  const updateText = () => {
+    const t = dict();
+    els.powerCountdownText.textContent = action === "sleep" ? t.power_sleep(secs) : t.power_shutdown(secs);
+  };
+  updateText();
+  if (!els.powerDialog.open) els.powerDialog.showModal();
+
+  state.powerTimer = setInterval(async () => {
+    secs -= 1;
+    if (secs <= 0) {
+      clearInterval(state.powerTimer);
+      els.powerDialog.close("");
+      const act = state.pendingPowerAction;
+      state.pendingPowerAction = null;
+      if (act) {
+        try {
+          await invoke("execute_post_action", { action: act });
+        } catch (err) {
+          showToast(String(err));
+        }
+      }
+      return;
+    }
+    updateText();
+  }, 1000);
+}
+
+async function cancelPowerCountdown() {
+  clearInterval(state.powerTimer);
+  state.pendingPowerAction = null;
+  if (els.powerDialog.open) els.powerDialog.close("");
+  try {
+    state.settings = await invoke("save_settings", {
+      settings: { ...state.settings, post_action: "none" },
+    });
+    applySettingsToUi();
+  } catch {}
 }
 
 async function checkUpdates(silent = false) {
@@ -770,9 +954,52 @@ for (const dlg of document.querySelectorAll("dialog")) {
 els.openAddBtn.addEventListener("click", () => openAddDialog());
 els.emptyAddBtn.addEventListener("click", () => openAddDialog());
 els.probeBtn.addEventListener("click", runProbe);
-els.urlInput.addEventListener("paste", () => setTimeout(runProbe, 50));
+els.urlInput.addEventListener("input", updateAddModeUi);
+els.urlInput.addEventListener("paste", () => {
+  setTimeout(() => {
+    updateAddModeUi();
+    if (parseInputUrls().length === 1) runProbe();
+  }, 50);
+});
 els.updatePill.addEventListener("click", openUpdateDialog);
 els.checkUpdateBtn.addEventListener("click", () => checkUpdates(false));
+els.cancelPowerBtn.addEventListener("click", cancelPowerCountdown);
+els.powerDialog.addEventListener("cancel", (e) => {
+  e.preventDefault();
+  cancelPowerCountdown();
+});
+
+els.runPowerNowBtn.addEventListener("click", async () => {
+  clearInterval(state.powerTimer);
+  const act = state.pendingPowerAction;
+  state.pendingPowerAction = null;
+  els.powerDialog.close("");
+  if (act) {
+    try {
+      await invoke("execute_post_action", { action: act });
+    } catch (err) {
+      showToast(String(err));
+    }
+  }
+});
+
+els.browseAddDirBtn.addEventListener("click", async () => {
+  try {
+    const picked = await invoke("pick_folder", { initialDir: els.dirInput.value.trim() || null });
+    if (picked) els.dirInput.value = picked;
+  } catch (err) {
+    showToast(String(err));
+  }
+});
+
+els.browseSetDirBtn.addEventListener("click", async () => {
+  try {
+    const picked = await invoke("pick_folder", { initialDir: els.setDirInput.value.trim() || null });
+    if (picked) els.setDirInput.value = picked;
+  } catch (err) {
+    showToast(String(err));
+  }
+});
 
 els.installUpdateBtn.addEventListener("click", async () => {
   const info = state.updateInfo;
@@ -809,20 +1036,36 @@ els.quickLangBtn.addEventListener("click", async () => {
 
 els.addForm.addEventListener("submit", async (e) => {
   e.preventDefault();
-  const url = els.urlInput.value.trim();
-  if (!url) return;
+  const urls = parseInputUrls();
+  if (urls.length === 0) return;
   els.startDownloadBtn.disabled = true;
   try {
     const saveDir = els.dirInput.value.trim() || null;
-    const fileName = els.nameInput.value.trim() || null;
     const connections = getSelectedConn();
-    await invoke("add_download", { url, saveDir, fileName, connections, headers: state.pendingHeaders });
-    state.pendingHeaders = null;
-    els.addDialog.close("submit");
-    state.downloads = await invoke("list_downloads");
-    state.lastStructureKey = "";
-    renderList();
-    showToast(dict().toast_started);
+    if (urls.length > 1) {
+      const [okCount, failCount] = await invoke("add_batch_downloads", { urls, saveDir, connections });
+      state.pendingHeaders = null;
+      els.addDialog.close("submit");
+      state.downloads = await invoke("list_downloads");
+      state.lastStructureKey = "";
+      renderList();
+      showToast(dict().toast_batch(okCount, failCount));
+    } else {
+      const fileName = els.nameInput.value.trim() || null;
+      await invoke("add_download", {
+        url: urls[0],
+        saveDir,
+        fileName,
+        connections,
+        headers: state.pendingHeaders,
+      });
+      state.pendingHeaders = null;
+      els.addDialog.close("submit");
+      state.downloads = await invoke("list_downloads");
+      state.lastStructureKey = "";
+      renderList();
+      showToast(dict().toast_started);
+    }
   } catch (err) {
     els.probeInfo.textContent = String(err);
     els.probeInfo.className = "probe-info mono err";
@@ -834,6 +1077,7 @@ els.addForm.addEventListener("submit", async (e) => {
 els.openSettingsBtn.addEventListener("click", () => {
   els.setDirInput.value = state.settings.default_dir;
   els.setConnInput.value = state.settings.default_connections;
+  els.setConcInput.value = state.settings.max_concurrent;
   els.setLimitInput.value = state.settings.speed_limit_kbps;
   applySettingsToUi();
   els.settingsDialog.showModal();
@@ -845,9 +1089,14 @@ els.settingsForm.addEventListener("submit", async (e) => {
   const next = {
     default_dir: els.setDirInput.value.trim(),
     default_connections: Number.parseInt(els.setConnInput.value, 10) || 8,
+    max_concurrent: Number.parseInt(els.setConcInput.value, 10) || 3,
     speed_limit_kbps: Math.max(0, Number.parseInt(els.setLimitInput.value, 10) || 0),
     language: langRadio ? langRadio.value : state.settings.language,
     auto_check_updates: els.setAutoCheck.checked,
+    minimize_to_tray: els.setMinimizeTray.checked,
+    launch_on_startup: els.setStartup.checked,
+    categorize_by_type: els.setCategorize.checked,
+    post_action: state.settings.post_action || "sound",
   };
   try {
     state.settings = await invoke("save_settings", { settings: next });
@@ -869,6 +1118,20 @@ for (const radio of document.querySelectorAll('input[name="quickLimit"]')) {
       applySettingsToUi();
       const t = dict();
       showToast(kbps === 0 ? t.toast_limit_off : t.toast_limit_set(`${formatBytes(kbps * 1024)}/s`));
+    } catch (err) {
+      showToast(String(err));
+    }
+  });
+}
+
+for (const radio of document.querySelectorAll('input[name="postAction"]')) {
+  radio.addEventListener("change", async () => {
+    const pa = radio.value;
+    try {
+      state.settings = await invoke("save_settings", {
+        settings: { ...state.settings, post_action: pa },
+      });
+      applySettingsToUi();
     } catch (err) {
       showToast(String(err));
     }
@@ -1012,12 +1275,25 @@ window.addEventListener("keydown", (e) => {
 });
 
 window.addEventListener("paste", (e) => {
-  if (els.addDialog.open || els.settingsDialog.open || els.urlDialog.open || els.removeDialog.open || els.updateDialog.open) return;
+  if (
+    els.addDialog.open ||
+    els.settingsDialog.open ||
+    els.urlDialog.open ||
+    els.removeDialog.open ||
+    els.updateDialog.open ||
+    els.powerDialog.open
+  ) {
+    return;
+  }
   if (document.activeElement && ["INPUT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
-  const text = e.clipboardData?.getData("text")?.trim() || "";
-  if (text.startsWith("http://") || text.startsWith("https://")) {
+  const raw = e.clipboardData?.getData("text")?.trim() || "";
+  const lines = raw
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter((s) => s.startsWith("http://") || s.startsWith("https://"));
+  if (lines.length > 0) {
     e.preventDefault();
-    openAddDialog(text);
+    openAddDialog(lines.join("\n"));
   }
 });
 
@@ -1060,6 +1336,21 @@ async function init() {
           : null;
         if (els.addDialog.open) els.addDialog.close("");
         openAddDialog(p.url, p.file_name || "", headers);
+      });
+
+      await tauriEvent.listen("tray-open-add", () => {
+        if (!els.addDialog.open) openAddDialog();
+      });
+
+      await tauriEvent.listen("all-downloads-finished", (event) => {
+        const act = event.payload;
+        if (act === "sound") {
+          playCompleteChime();
+          showToast(dict().toast_all_done);
+        } else if (act === "sleep" || act === "shutdown") {
+          playCompleteChime();
+          startPowerCountdown(act);
+        }
       });
     }
 

@@ -4,33 +4,33 @@ A lightweight, open-source parallel HTTP download manager for Windows built with
 
 ## Features
 
-- **Parallel HTTP Range engine:** Splits downloads into 1-32 concurrent chunks with 256 KB buffered lock-free offset writes (`FileExt::seek_write`).
-- **Browser integration (IDM-style):** Manifest V3 extension intercepts browser downloads, forwards session `Cookie` and `Referer` headers over a local loopback bridge (`127.0.0.1:45821`), and adds a **Download with LDM** right-click menu. If LDM is closed, browser downloads continue normally.
-- **Pause, resume, and link refresh:** Saves chunk progress locally (`.ldmpart`). If a download link expires (`403`/`410`), paste a fresh URL and continue from the last byte.
-- **Speed limit & live telemetry:** Real-time throughput sparkline, per-chunk progress bars, and quick speed caps (`Off`, `10 MB/s`, `30 MB/s`, `50 MB/s`, or custom `KB/s`).
+- **Dynamic parallel HTTP Range engine:** Splits downloads into 1-32 concurrent chunks with 256 KB buffered lock-free offset writes (`FileExt::seek_write`). Finished workers dynamically steal and split remaining work from slower chunks (IDM-style work stealing).
+- **Browser integration:** Manifest V3 extension intercepts browser downloads, forwards session `Cookie` and `Referer` headers over a CSRF-protected loopback bridge (`127.0.0.1:45821`), and adds a **Download with LDM** right-click menu. If LDM is closed, browser downloads resume normally.
+- **System tray & Windows startup:** Minimizes cleanly to the system tray on close so browser capture stays active, with optional silent Windows startup (`--minimized`).
+- **Queue & batch links:** Configurable concurrent download limit (`1-10`) with automatic queueing and multi-line batch URL paste.
+- **Auto-categorization & post-actions:** Optional automatic sorting into `Archives`, `Videos`, `Music`, `Programs`, `Documents`, and `Images`, plus completion chime, Sleep, or Shutdown (with a 30s cancelable countdown).
+- **Native folder picker & pause/resume:** Native Windows folder browser (`Browse`), `.ldmpart` resume across restarts, and expired link replacement without restarting.
 - **English & Turkish UI:** Instant language switching from the title bar or Settings.
-- **GitHub Auto-Updater:** Checks `Agony270313/LDM` GitHub Releases, verifies SHA-256 checksums, and updates installed or portable builds automatically.
-- **Zero telemetry:** No accounts, no tracking, no hardcoded private servers or API keys.
+- **GitHub Auto-Updater:** Checks `Agony270313/LDM` GitHub Releases, verifies SHA-256 checksums, and updates both installed (NSIS) and portable builds automatically.
 
 ## Download & Install
 
 Grab the latest release from [Releases](https://github.com/Agony270313/LDM/releases/latest):
 
-- **Windows Installer (recommended):** `LDM_0.2.0_x64-setup.exe` (Start Menu shortcut & uninstaller)
+- **Windows Installer (recommended):** `LDM_0.3.0_x64-setup.exe` (Start Menu shortcut & uninstaller)
 - **Portable:** `LDM-Windows-x64.exe` (single standalone executable)
 - **Browser Extension:** `LDM-Browser-Extension.zip` (Chrome, Thorium, Edge, Brave)
 
 ### Installing the Browser Extension
 
-1. Download and extract `LDM-Browser-Extension.zip` (or point directly to the `extension/` folder if building from source).
+1. Download and extract `LDM-Browser-Extension.zip` (or select the `extension/` folder from source).
 2. Open `chrome://extensions` (or `edge://extensions`).
 3. Enable **Developer mode** in the top-right corner.
-4. Click **Load unpacked** and select the extracted extension folder.
-5. Make sure LDM is running; the extension popup will show `Connected · LDM v0.2.0`.
+4. Click **Load unpacked** and select the extracted folder.
 
 ## Shortcuts
 
-- `Ctrl + V` - Paste a URL from the clipboard directly into a new download
+- `Ctrl + V` - Paste one or multiple URLs directly into a new download
 - `Ctrl + N` - Open New Download dialog
 - `Ctrl + ,` - Open Settings
 - `Ctrl + 1..4` - Switch filters (`All`, `Active`, `Paused`, `Done`)

@@ -38,7 +38,7 @@ html, body {
   user-select: none;
 }
 
-button, input {
+button, input, textarea {
   font: inherit;
   color: inherit;
 }
@@ -978,8 +978,8 @@ dialog::backdrop {
   letter-spacing: .1em;
 }
 
-.field input {
-  height: 38px;
+.field input,
+.field textarea {
   padding: 0 12px;
   border-radius: 8px;
   border: 1px solid var(--line-2);
@@ -989,9 +989,66 @@ dialog::backdrop {
   user-select: text;
 }
 
-.field input:focus {
+.field input {
+  height: 38px;
+}
+
+.field textarea {
+  padding: 9px 12px;
+  resize: vertical;
+  min-height: 76px;
+  line-height: 1.45;
+  font-family: var(--f-mono);
+  font-size: 12px;
+}
+
+.field input:focus,
+.field textarea:focus {
   outline: 0;
   border-color: var(--lime);
+}
+
+.label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.btn-mini {
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line-2);
+  font: 500 11px/1 var(--f-mono);
+  color: var(--muted);
+}
+
+.btn-mini:hover:not(:disabled) {
+  border-color: var(--muted);
+  color: var(--text);
+  background: var(--surface-2);
+}
+
+.field-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.switches-group {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--line);
+}
+
+.switches-group .setting {
+  border-top: 0;
+}
+
+.power-text {
+  font-size: 13px;
+  color: var(--lime);
+  line-height: 1.5;
 }
 
 .input-row {

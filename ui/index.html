@@ -17,7 +17,7 @@
       <div class="tb-left" data-tauri-drag-region>
         <span class="brand" data-tauri-drag-region>Lyme<em>Xx</em></span>
         <span class="tb-tag mono" data-tauri-drag-region>DM</span>
-        <span class="tb-ver mono" id="appVersion" data-tauri-drag-region>0.1.0</span>
+        <span class="tb-ver mono" id="appVersion" data-tauri-drag-region>0.3.0</span>
         <button type="button" class="tb-update mono" id="updatePill" hidden></button>
       </div>
 
@@ -142,23 +142,23 @@
               <div class="empty-inner">
                 <p class="empty-kicker mono" data-i18n="empty_kicker">QUEUE EMPTY</p>
                 <h2 class="empty-title"><span data-i18n="empty_title_lead">Start parallel</span> <em data-i18n="empty_title_em">downloads.</em></h2>
-                <p class="empty-desc" id="emptyDesc">Click the button to add a URL, or press Ctrl+V anywhere to paste a link directly.</p>
+                <p class="empty-desc" id="emptyDesc">Click the button to add one or more URLs, or press Ctrl+V anywhere to paste links directly.</p>
                 <button type="button" class="btn-lime" id="emptyAddBtn" data-i18n="btn_add_link">Add Link</button>
               </div>
             </div>
           </div>
         </section>
 
-        <aside class="home-side" aria-label="Live telemetry and speed limit">
+        <aside class="home-side list-scroll" aria-label="Live telemetry and speed limit">
           <section class="side-block" aria-labelledby="meterTitle">
             <div class="section-head">
               <h2 id="meterTitle" data-i18n="side_speed">Live Speed</h2>
-              <span class="mono muted small">HTTP Range</span>
+              <span class="mono muted small">Dynamic Split</span>
             </div>
             <div class="speed-readout mono" id="sidebarSpeed">0 B/s</div>
-            <canvas id="speedCanvas" width="270" height="64" aria-hidden="true"></canvas>
+            <canvas id="speedCanvas" width="270" height="60" aria-hidden="true"></canvas>
             <dl class="rows">
-              <div class="row"><dt data-i18n="stat_active">Active</dt><dd id="statActive">0 downloads</dd></div>
+              <div class="row"><dt data-i18n="stat_active">Active</dt><dd id="statActive">0 / 3</dd></div>
               <div class="row"><dt data-i18n="stat_total">Downloaded</dt><dd id="statTotalBytes">0 B</dd></div>
               <div class="row"><dt data-i18n="stat_done">Completed</dt><dd id="statDoneCount">0 files</dd></div>
               <div class="row"><dt data-i18n="stat_conns">Connections</dt><dd id="statDefConn">8 parts</dd></div>
@@ -178,6 +178,19 @@
             </div>
           </section>
 
+          <section class="side-block" aria-labelledby="postActionTitle">
+            <div class="section-head">
+              <h2 id="postActionTitle" data-i18n="side_after">When All Done</h2>
+              <span class="mono muted small" id="postActionLabel">Sound</span>
+            </div>
+            <div class="seg-control seg-4" role="radiogroup" aria-labelledby="postActionTitle">
+              <label><input type="radio" name="postAction" value="none"><span data-i18n="pa_none">Off</span></label>
+              <label><input type="radio" name="postAction" value="sound" checked><span data-i18n="pa_sound">Sound</span></label>
+              <label><input type="radio" name="postAction" value="sleep"><span data-i18n="pa_sleep">Sleep</span></label>
+              <label><input type="radio" name="postAction" value="shutdown"><span data-i18n="pa_shutdown">Off PC</span></label>
+            </div>
+          </section>
+
           <section class="side-block side-foot">
             <div class="section-head">
               <h2 data-i18n="side_folder">Save Folder</h2>
@@ -186,7 +199,7 @@
 
             <div class="shortcuts">
               <dl>
-                <div><dt><kbd>Ctrl</kbd>+<kbd>V</kbd></dt><dd data-i18n="sc_paste">Paste URL</dd></div>
+                <div><dt><kbd>Ctrl</kbd>+<kbd>V</kbd></dt><dd data-i18n="sc_paste">Paste URL(s)</dd></div>
                 <div><dt><kbd>Ctrl</kbd>+<kbd>N</kbd></dt><dd data-i18n="sc_new">New download</dd></div>
                 <div><dt><kbd>Ctrl</kbd>+<kbd>,</kbd></dt><dd data-i18n="sc_settings">Settings</dd></div>
               </dl>
@@ -210,22 +223,25 @@
 
       <div class="dlg-body">
         <div class="field">
-          <label for="urlInput" data-i18n="lbl_url">Download URL</label>
-          <div class="input-row">
-            <input id="urlInput" type="url" placeholder="https://..." required autofocus>
-            <button id="probeBtn" type="button" class="btn-line" data-i18n="btn_probe">Check</button>
+          <div class="label-row">
+            <label for="urlInput" data-i18n="lbl_url">Download URL(s) - one per line</label>
+            <button id="probeBtn" type="button" class="btn-mini" data-i18n="btn_probe">Check</button>
           </div>
+          <textarea id="urlInput" rows="3" placeholder="https://..." required autofocus></textarea>
           <p id="probeInfo" class="probe-info mono"></p>
         </div>
 
-        <div class="field">
+        <div class="field" id="nameFieldWrap">
           <label for="nameInput" data-i18n="lbl_filename">File Name</label>
           <input id="nameInput" type="text" placeholder="Auto-detected">
         </div>
 
         <div class="field">
           <label for="dirInput" data-i18n="lbl_folder">Save Folder</label>
-          <input id="dirInput" type="text">
+          <div class="input-row">
+            <input id="dirInput" type="text">
+            <button id="browseAddDirBtn" type="button" class="btn-line" data-i18n="btn_browse">Browse</button>
+          </div>
         </div>
 
         <fieldset class="proto">
@@ -266,31 +282,64 @@
 
         <div class="field">
           <label for="setDirInput" data-i18n="lbl_default_dir">Default Save Folder</label>
-          <input id="setDirInput" type="text" required autofocus>
+          <div class="input-row">
+            <input id="setDirInput" type="text" required autofocus>
+            <button id="browseSetDirBtn" type="button" class="btn-line" data-i18n="btn_browse">Browse</button>
+          </div>
         </div>
 
-        <div class="field-grid">
+        <div class="field-grid-3">
           <div class="field">
-            <label for="setConnInput" data-i18n="lbl_default_conns">Default Parts (1-32)</label>
+            <label for="setConnInput" data-i18n="lbl_default_conns">Parts (1-32)</label>
             <input id="setConnInput" type="number" min="1" max="32" required>
           </div>
           <div class="field">
-            <label for="setLimitInput" data-i18n="lbl_speed_kbps">Speed Limit (KB/s, 0 = off)</label>
+            <label for="setConcInput" data-i18n="lbl_max_conc">Queue (1-10)</label>
+            <input id="setConcInput" type="number" min="1" max="10" required>
+          </div>
+          <div class="field">
+            <label for="setLimitInput" data-i18n="lbl_speed_kbps">Limit (KB/s)</label>
             <input id="setLimitInput" type="number" min="0" step="256" required>
           </div>
         </div>
 
-        <label class="setting">
-          <span>
-            <span class="setting-name" data-i18n="lbl_auto_update">Auto-check for updates</span>
-            <span class="setting-desc" data-i18n="desc_auto_update">Checks GitHub Releases on startup</span>
-          </span>
-          <input id="setAutoCheck" type="checkbox" role="switch" checked>
-        </label>
+        <div class="switches-group">
+          <label class="setting">
+            <span>
+              <span class="setting-name" data-i18n="lbl_tray">Minimize to tray on close</span>
+              <span class="setting-desc" data-i18n="desc_tray">Keeps browser extension capture active in background</span>
+            </span>
+            <input id="setMinimizeTray" type="checkbox" role="switch" checked>
+          </label>
+
+          <label class="setting">
+            <span>
+              <span class="setting-name" data-i18n="lbl_startup">Launch on Windows startup</span>
+              <span class="setting-desc" data-i18n="desc_startup">Starts quietly in the system tray when you sign in</span>
+            </span>
+            <input id="setStartup" type="checkbox" role="switch">
+          </label>
+
+          <label class="setting">
+            <span>
+              <span class="setting-name" data-i18n="lbl_categorize">Auto-sort by file type</span>
+              <span class="setting-desc" data-i18n="desc_categorize">Groups into Archives, Videos, Music, Programs, Documents, Images</span>
+            </span>
+            <input id="setCategorize" type="checkbox" role="switch">
+          </label>
+
+          <label class="setting">
+            <span>
+              <span class="setting-name" data-i18n="lbl_auto_update">Auto-check for updates</span>
+              <span class="setting-desc" data-i18n="desc_auto_update">Checks GitHub Releases on startup</span>
+            </span>
+            <input id="setAutoCheck" type="checkbox" role="switch" checked>
+          </label>
+        </div>
 
         <div class="update-row">
-          <span class="mono muted small" id="bridgeInfo">Bridge: 127.0.0.1:45821</span>
-          <span class="mono muted small" id="settingsUpdateStatus">v0.2.0</span>
+          <span class="mono muted small" id="bridgeInfo">127.0.0.1:45821</span>
+          <span class="mono muted small" id="settingsUpdateStatus">v0.3.0</span>
           <button type="button" class="btn-line" id="checkUpdateBtn" data-i18n="btn_check_update">Check for Updates</button>
         </div>
       </div>
@@ -375,6 +424,23 @@
         <button type="submit" value="remove" class="btn-coral" data-i18n="btn_remove">Remove</button>
       </footer>
     </form>
+  </dialog>
+
+  <dialog class="settings settings-sm" id="powerDialog" closedby="closerequest" aria-labelledby="powerDialogTitle">
+    <div class="dlg-shell">
+      <header class="settings-head">
+        <h1 id="powerDialogTitle" data-i18n="dlg_power_title">All Downloads Complete</h1>
+      </header>
+
+      <div class="dlg-body">
+        <p id="powerCountdownText" class="power-text mono"></p>
+      </div>
+
+      <footer class="dlg-foot">
+        <button type="button" class="btn-line" id="cancelPowerBtn" data-i18n="btn_cancel" autofocus>Cancel</button>
+        <button type="button" class="btn-coral" id="runPowerNowBtn" data-i18n="btn_run_now">Run Now</button>
+      </footer>
+    </div>
   </dialog>
 
   <script src="app.js"></script>
