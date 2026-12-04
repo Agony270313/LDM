@@ -16,25 +16,33 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
       - name: Run tests
         working-directory: src-tauri
         run: cargo test
 
-      - name: Build release binary
-        working-directory: src-tauri
-        run: cargo build --release
+      - name: Build NSIS installer and binary
+        run: npx --yes @tauri-apps/cli@2 build --bundles nsis
 
-      - name: Package and checksum
+      - name: Package artifacts and checksums
         shell: pwsh
         run: |
-          Copy-Item "src-tauri/target/release/ldm.exe" "LDM-Windows-x64.exe"
-          $hash = (Get-FileHash "LDM-Windows-x64.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  LDM-Windows-x64.exe" | Set-Content -Encoding ascii "LDM-Windows-x64.exe.sha256"
+          New-Item -ItemType Directory -Force -Path release-out | Out-Null
+          $setup = Get-ChildItem "src-tauri/target/release/bundle/nsis/*-setup.exe" | Select-Object -First 1
+          Copy-Item $setup.FullName "release-out/$($setup.Name)"
+          $sHash = (Get-FileHash "release-out/$($setup.Name)" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$sHash  $($setup.Name)" | Set-Content -Encoding ascii "release-out/$($setup.Name).sha256"
+
+          Copy-Item "src-tauri/target/release/ldm.exe" "release-out/LDM-Windows-x64.exe"
+          $pHash = (Get-FileHash "release-out/LDM-Windows-x64.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$pHash  LDM-Windows-x64.exe" | Set-Content -Encoding ascii "release-out/LDM-Windows-x64.exe.sha256"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            LDM-Windows-x64.exe
-            LDM-Windows-x64.exe.sha256
+            release-out/*
           generate_release_notes: true
