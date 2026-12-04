@@ -17,7 +17,7 @@ A lightweight, open-source parallel HTTP download manager for Windows built with
 
 Grab the latest release from [Releases](https://github.com/Agony270313/LDM/releases/latest):
 
-- **Windows Installer (recommended):** `LDM_0.3.0_x64-setup.exe` (Start Menu shortcut & uninstaller)
+- **Windows Installer (recommended):** `LDM_0.3.1_x64-setup.exe` (Start Menu shortcut & uninstaller)
 - **Portable:** `LDM-Windows-x64.exe` (single standalone executable)
 - **Browser Extension:** `LDM-Browser-Extension.zip` (Chrome, Thorium, Edge, Brave)
 

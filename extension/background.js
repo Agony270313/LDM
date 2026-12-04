@@ -1,5 +1,6 @@
 const BRIDGE_BASE = "http://127.0.0.1:45821";
 const MENU_ID = "ldm-download-link";
+const recentUrls = new Map();
 
 const DEFAULT_CONFIG = {
   enabled: true,
@@ -138,12 +139,34 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 });
 
 chrome.downloads.onCreated.addListener(async (item) => {
+  if (item.state && item.state !== "in_progress") {
+    return;
+  }
+  if (item.startTime) {
+    const startedMs = Date.parse(item.startTime);
+    if (Number.isFinite(startedMs) && Date.now() - startedMs > 30000) {
+      return;
+    }
+  }
+
   const url = item.finalUrl || item.url;
   if (!url || (!url.startsWith("http://") && !url.startsWith("https://"))) {
     return;
   }
   if (item.byExtensionId === chrome.runtime.id) {
     return;
+  }
+
+  const now = Date.now();
+  const prevTs = recentUrls.get(url);
+  if (prevTs && now - prevTs < 5000) {
+    return;
+  }
+  recentUrls.set(url, now);
+  if (recentUrls.size > 50) {
+    for (const [k, ts] of recentUrls) {
+      if (now - ts > 15000) recentUrls.delete(k);
+    }
   }
 
   const cfg = await getConfig();
