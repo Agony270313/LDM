@@ -1,0 +1,101 @@
+use serde::{Deserialize, Serialize};
+
+fn default_language() -> String {
+    "en".to_string()
+}
+
+fn default_auto_check() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum DownloadStatus {
+    Queued,
+    Downloading,
+    Paused,
+    Completed,
+    Error,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChunkState {
+    pub index: usize,
+    pub start: u64,
+    pub end: u64,
+    pub downloaded: u64,
+}
+
+impl ChunkState {
+    pub fn total(&self) -> u64 {
+        if self.end >= self.start {
+            self.end - self.start + 1
+        } else {
+            0
+        }
+    }
+
+    pub fn is_done(&self) -> bool {
+        self.downloaded >= self.total()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DownloadItem {
+    pub id: String,
+    pub url: String,
+    pub file_name: String,
+    pub save_dir: String,
+    pub file_path: String,
+    pub total_size: Option<u64>,
+    pub downloaded: u64,
+    pub supports_range: bool,
+    pub connections: usize,
+    pub status: DownloadStatus,
+    pub error: Option<String>,
+    pub created_at: u64,
+    pub chunks: Vec<ChunkState>,
+    #[serde(default)]
+    pub speed_bps: u64,
+    #[serde(default)]
+    pub eta_secs: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppSettings {
+    pub default_dir: String,
+    pub default_connections: usize,
+    pub speed_limit_kbps: u64,
+    #[serde(default = "default_language")]
+    pub language: String,
+    #[serde(default = "default_auto_check")]
+    pub auto_check_updates: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProbeResult {
+    pub final_url: String,
+    pub file_name: String,
+    pub total_size: Option<u64>,
+    pub supports_range: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateInfo {
+    pub current_version: String,
+    pub latest_version: String,
+    pub has_update: bool,
+    pub release_url: String,
+    pub download_url: Option<String>,
+    pub sha256_url: Option<String>,
+    pub asset_name: Option<String>,
+    pub asset_size: Option<u64>,
+    pub notes: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TickPayload {
+    pub downloads: Vec<DownloadItem>,
+    pub total_speed_bps: u64,
+    pub active_count: usize,
+}

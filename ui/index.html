@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0D0F0B">
+  <title>LymeXx DM</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="window" id="appWindow" data-state="idle">
+    <header class="titlebar" data-tauri-drag-region>
+      <div class="tb-left" data-tauri-drag-region>
+        <span class="brand" data-tauri-drag-region>Lyme<em>Xx</em></span>
+        <span class="tb-tag mono" data-tauri-drag-region>DM</span>
+        <span class="tb-ver mono" id="appVersion" data-tauri-drag-region>0.1.0</span>
+        <button type="button" class="tb-update mono" id="updatePill" hidden></button>
+      </div>
+
+      <div class="tb-center mono" data-tauri-drag-region aria-hidden="true">
+        <span class="dot"></span>
+        <span id="tbState">READY</span>
+        <span class="tb-sep">/</span>
+        <span id="tbSpeed">0 B/s</span>
+      </div>
+
+      <div class="tb-controls">
+        <button type="button" class="wc wc-lang mono" id="quickLangBtn" aria-label="Switch language">EN</button>
+        <button type="button" class="wc" id="wcMin" aria-label="Minimize">
+          <svg viewBox="0 0 10 10" width="10" height="10"><path d="M0 5h10" stroke="currentColor"/></svg>
+        </button>
+        <button type="button" class="wc" id="wcMax" aria-label="Maximize">
+          <svg viewBox="0 0 10 10" width="10" height="10" fill="none"><rect x=".5" y=".5" width="9" height="9" stroke="currentColor"/></svg>
+        </button>
+        <button type="button" class="wc wc-close" id="wcClose" aria-label="Close">
+          <svg viewBox="0 0 10 10" width="10" height="10"><path d="M0 0l10 10M10 0 0 10" stroke="currentColor"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="body">
+      <nav class="rail" aria-label="Download filters">
+        <button class="rail-btn" type="button" data-filter="all" aria-current="page">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 4v11m0 0-4-4m4 4 4-4"/>
+            <path d="M5 19h14"/>
+          </svg>
+          <span data-i18n="nav_all">All</span>
+          <span class="rail-count mono" id="countAll">0</span>
+        </button>
+
+        <button class="rail-btn" type="button" data-filter="downloading">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+            <path d="M5 20V12M10 20V6M15 20v-9M20 20V4"/>
+          </svg>
+          <span data-i18n="nav_active">Active</span>
+          <span class="rail-count mono" id="countDownloading">0</span>
+        </button>
+
+        <button class="rail-btn" type="button" data-filter="paused">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+            <rect x="6" y="5" width="4" height="14" rx="1"/>
+            <rect x="14" y="5" width="4" height="14" rx="1"/>
+          </svg>
+          <span data-i18n="nav_paused">Paused</span>
+          <span class="rail-count mono" id="countPaused">0</span>
+        </button>
+
+        <button class="rail-btn" type="button" data-filter="completed">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9"/>
+            <path d="m8.5 12.2 2.4 2.4 4.8-5.2"/>
+          </svg>
+          <span data-i18n="nav_done">Done</span>
+          <span class="rail-count mono" id="countCompleted">0</span>
+        </button>
+
+        <button class="rail-btn" type="button" data-filter="error">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+            <circle cx="12" cy="12" r="9"/>
+            <path d="M12 8v5M12 16.5h.01"/>
+          </svg>
+          <span data-i18n="nav_error">Error</span>
+          <span class="rail-count mono" id="countError">0</span>
+        </button>
+
+        <span class="rail-spacer"></span>
+
+        <button class="rail-btn" type="button" id="openSettingsBtn" aria-haspopup="dialog">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+            <path d="M4 7h9M17 7h3M4 17h3M11 17h9"/>
+            <circle cx="15" cy="7" r="2"/>
+            <circle cx="9" cy="17" r="2"/>
+          </svg>
+          <span data-i18n="nav_settings">Settings</span>
+        </button>
+      </nav>
+
+      <main class="home">
+        <section class="stage" aria-labelledby="stageHeading">
+          <div class="stage-head">
+            <div class="stage-title-group">
+              <p class="state-tag">
+                <span class="dot" aria-hidden="true"></span>
+                <span id="stateTagText">Ready</span>
+              </p>
+              <h1 class="stage-title" id="stageHeading">
+                <span id="stageLead">Ready to</span> <em id="stageEm">download.</em>
+              </h1>
+            </div>
+
+            <div class="stage-actions">
+              <button type="button" class="btn-line" id="clearDoneBtn" data-i18n="btn_clear">Clear Done</button>
+              <button type="button" class="btn-lime" id="openAddBtn">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+                  <path d="M12 5v14M5 12h14"/>
+                </svg>
+                <span data-i18n="btn_new">New Download</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="toolbar">
+            <label class="search-field" aria-label="Search downloads">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <circle cx="11" cy="11" r="7"/>
+                <path d="m20 20-3.5-3.5" stroke-linecap="round"/>
+              </svg>
+              <input id="searchInput" type="search" placeholder="Search file name or URL...">
+            </label>
+            <span class="mono muted small" id="listMeta">0 items</span>
+          </div>
+
+          <div class="list-wrap">
+            <ol id="downloadList" class="dl-list list-scroll" aria-live="polite"></ol>
+
+            <div id="emptyState" class="empty-box">
+              <div class="empty-inner">
+                <p class="empty-kicker mono" data-i18n="empty_kicker">QUEUE EMPTY</p>
+                <h2 class="empty-title"><span data-i18n="empty_title_lead">Start parallel</span> <em data-i18n="empty_title_em">downloads.</em></h2>
+                <p class="empty-desc" id="emptyDesc">Click the button to add a URL, or press Ctrl+V anywhere to paste a link directly.</p>
+                <button type="button" class="btn-lime" id="emptyAddBtn" data-i18n="btn_add_link">Add Link</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <aside class="home-side" aria-label="Live telemetry and speed limit">
+          <section class="side-block" aria-labelledby="meterTitle">
+            <div class="section-head">
+              <h2 id="meterTitle" data-i18n="side_speed">Live Speed</h2>
+              <span class="mono muted small">HTTP Range</span>
+            </div>
+            <div class="speed-readout mono" id="sidebarSpeed">0 B/s</div>
+            <canvas id="speedCanvas" width="270" height="64" aria-hidden="true"></canvas>
+            <dl class="rows">
+              <div class="row"><dt data-i18n="stat_active">Active</dt><dd id="statActive">0 downloads</dd></div>
+              <div class="row"><dt data-i18n="stat_total">Downloaded</dt><dd id="statTotalBytes">0 B</dd></div>
+              <div class="row"><dt data-i18n="stat_done">Completed</dt><dd id="statDoneCount">0 files</dd></div>
+              <div class="row"><dt data-i18n="stat_conns">Connections</dt><dd id="statDefConn">8 parts</dd></div>
+            </dl>
+          </section>
+
+          <section class="side-block" aria-labelledby="limitTitle">
+            <div class="section-head">
+              <h2 id="limitTitle" data-i18n="side_limit">Speed Limit</h2>
+              <span class="mono muted small" id="limitLabel">Unlimited</span>
+            </div>
+            <div class="seg-control seg-4" role="radiogroup" aria-labelledby="limitTitle">
+              <label><input type="radio" name="quickLimit" value="0" checked><span data-i18n="limit_unlimited">Off</span></label>
+              <label><input type="radio" name="quickLimit" value="10240"><span>10 MB/s</span></label>
+              <label><input type="radio" name="quickLimit" value="30720"><span>30 MB/s</span></label>
+              <label><input type="radio" name="quickLimit" value="51200"><span>50 MB/s</span></label>
+            </div>
+          </section>
+
+          <section class="side-block side-foot">
+            <div class="section-head">
+              <h2 data-i18n="side_folder">Save Folder</h2>
+            </div>
+            <p class="dir-path mono" id="statusDir">-</p>
+
+            <div class="shortcuts">
+              <dl>
+                <div><dt><kbd>Ctrl</kbd>+<kbd>V</kbd></dt><dd data-i18n="sc_paste">Paste URL</dd></div>
+                <div><dt><kbd>Ctrl</kbd>+<kbd>N</kbd></dt><dd data-i18n="sc_new">New download</dd></div>
+                <div><dt><kbd>Ctrl</kbd>+<kbd>,</kbd></dt><dd data-i18n="sc_settings">Settings</dd></div>
+              </dl>
+            </div>
+          </section>
+        </aside>
+      </main>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </div>
+
+  <dialog class="settings" id="addDialog" closedby="any" aria-labelledby="addDialogTitle">
+    <form id="addForm" method="dialog">
+      <header class="settings-head">
+        <h1 id="addDialogTitle" data-i18n="dlg_add_title">New Download</h1>
+        <button type="button" class="icon-btn" data-close-dialog="addDialog" aria-label="Close">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </header>
+
+      <div class="dlg-body">
+        <div class="field">
+          <label for="urlInput" data-i18n="lbl_url">Download URL</label>
+          <div class="input-row">
+            <input id="urlInput" type="url" placeholder="https://..." required autofocus>
+            <button id="probeBtn" type="button" class="btn-line" data-i18n="btn_probe">Check</button>
+          </div>
+          <p id="probeInfo" class="probe-info mono"></p>
+        </div>
+
+        <div class="field">
+          <label for="nameInput" data-i18n="lbl_filename">File Name</label>
+          <input id="nameInput" type="text" placeholder="Auto-detected">
+        </div>
+
+        <div class="field">
+          <label for="dirInput" data-i18n="lbl_folder">Save Folder</label>
+          <input id="dirInput" type="text">
+        </div>
+
+        <fieldset class="proto">
+          <legend data-i18n="lbl_connections">Parallel Connections</legend>
+          <div class="seg-control seg-4">
+            <label><input type="radio" name="connChoice" value="4"><span>4</span></label>
+            <label><input type="radio" name="connChoice" value="8" checked><span>8</span></label>
+            <label><input type="radio" name="connChoice" value="16"><span>16</span></label>
+            <label><input type="radio" name="connChoice" value="32"><span>32</span></label>
+          </div>
+        </fieldset>
+      </div>
+
+      <footer class="dlg-foot">
+        <button type="button" class="btn-line" data-close-dialog="addDialog" data-i18n="btn_cancel">Cancel</button>
+        <button id="startDownloadBtn" type="submit" value="submit" class="btn-lime" data-i18n="btn_start">Start Download</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog class="settings" id="settingsDialog" closedby="any" aria-labelledby="settingsDialogTitle">
+    <form id="settingsForm" method="dialog">
+      <header class="settings-head">
+        <h1 id="settingsDialogTitle" data-i18n="dlg_settings_title">Settings</h1>
+        <button type="button" class="icon-btn" data-close-dialog="settingsDialog" aria-label="Close">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </header>
+
+      <div class="dlg-body">
+        <fieldset class="proto">
+          <legend data-i18n="lbl_language">Language / Dil</legend>
+          <div class="seg-control seg-2">
+            <label><input type="radio" name="langChoice" value="en" checked><span>English</span></label>
+            <label><input type="radio" name="langChoice" value="tr"><span>Türkçe</span></label>
+          </div>
+        </fieldset>
+
+        <div class="field">
+          <label for="setDirInput" data-i18n="lbl_default_dir">Default Save Folder</label>
+          <input id="setDirInput" type="text" required autofocus>
+        </div>
+
+        <div class="field-grid">
+          <div class="field">
+            <label for="setConnInput" data-i18n="lbl_default_conns">Default Parts (1-32)</label>
+            <input id="setConnInput" type="number" min="1" max="32" required>
+          </div>
+          <div class="field">
+            <label for="setLimitInput" data-i18n="lbl_speed_kbps">Speed Limit (KB/s, 0 = off)</label>
+            <input id="setLimitInput" type="number" min="0" step="256" required>
+          </div>
+        </div>
+
+        <label class="setting">
+          <span>
+            <span class="setting-name" data-i18n="lbl_auto_update">Auto-check for updates</span>
+            <span class="setting-desc" data-i18n="desc_auto_update">Checks GitHub Releases on startup</span>
+          </span>
+          <input id="setAutoCheck" type="checkbox" role="switch" checked>
+        </label>
+
+        <div class="update-row">
+          <span class="mono muted small" id="settingsUpdateStatus">v0.1.0</span>
+          <button type="button" class="btn-line" id="checkUpdateBtn" data-i18n="btn_check_update">Check for Updates</button>
+        </div>
+      </div>
+
+      <footer class="dlg-foot">
+        <button type="button" class="btn-line" data-close-dialog="settingsDialog" data-i18n="btn_cancel">Cancel</button>
+        <button type="submit" value="save" class="btn-lime" data-i18n="btn_save">Save</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog class="settings" id="updateDialog" closedby="any" aria-labelledby="updateDialogTitle">
+    <div class="dlg-shell">
+      <header class="settings-head">
+        <h1 id="updateDialogTitle" data-i18n="dlg_update_title">Update Available</h1>
+        <button type="button" class="icon-btn" data-close-dialog="updateDialog" aria-label="Close">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </header>
+
+      <div class="dlg-body">
+        <p class="update-ver mono" id="updateVersionLine"></p>
+        <pre class="update-notes mono" id="updateNotes"></pre>
+        <p class="probe-info mono" id="updateProgress"></p>
+      </div>
+
+      <footer class="dlg-foot">
+        <button type="button" class="btn-line" data-close-dialog="updateDialog" data-i18n="btn_later">Later</button>
+        <button type="button" class="btn-lime" id="installUpdateBtn" data-i18n="btn_install_update">Download & Install</button>
+      </footer>
+    </div>
+  </dialog>
+
+  <dialog class="settings" id="urlDialog" closedby="any" aria-labelledby="urlDialogTitle">
+    <form id="urlForm" method="dialog">
+      <header class="settings-head">
+        <h1 id="urlDialogTitle" data-i18n="dlg_url_title">Update Download Link</h1>
+        <button type="button" class="icon-btn" data-close-dialog="urlDialog" aria-label="Close">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </header>
+
+      <div class="dlg-body">
+        <p class="hint" data-i18n="dlg_url_hint">Paste a fresh URL to resume this download from where it stopped.</p>
+        <input id="urlTargetId" type="hidden">
+        <div class="field">
+          <label for="newUrlInput" data-i18n="lbl_new_url">New URL</label>
+          <input id="newUrlInput" type="url" placeholder="https://..." required autofocus>
+        </div>
+      </div>
+
+      <footer class="dlg-foot">
+        <button type="button" class="btn-line" data-close-dialog="urlDialog" data-i18n="btn_cancel">Cancel</button>
+        <button type="submit" value="update" class="btn-lime" data-i18n="btn_update_resume">Update & Resume</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog class="settings settings-sm" id="removeDialog" closedby="any" aria-labelledby="removeDialogTitle">
+    <form id="removeForm" method="dialog">
+      <header class="settings-head">
+        <h1 id="removeDialogTitle" data-i18n="dlg_remove_title">Remove Download</h1>
+        <button type="button" class="icon-btn" data-close-dialog="removeDialog" aria-label="Close">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </header>
+
+      <div class="dlg-body">
+        <input id="removeTargetId" type="hidden">
+        <p id="removeFileName" class="remove-name mono"></p>
+        <label class="setting">
+          <span>
+            <span class="setting-name" data-i18n="lbl_delete_disk">Delete file from disk</span>
+            <span class="setting-desc" data-i18n="desc_delete_disk">Permanently deletes the downloaded file</span>
+          </span>
+          <input id="removeDeleteDisk" type="checkbox" role="switch">
+        </label>
+      </div>
+
+      <footer class="dlg-foot">
+        <button type="button" class="btn-line" data-close-dialog="removeDialog" data-i18n="btn_cancel" autofocus>Cancel</button>
+        <button type="submit" value="remove" class="btn-coral" data-i18n="btn_remove">Remove</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>

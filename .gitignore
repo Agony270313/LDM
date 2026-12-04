@@ -1,0 +1,6 @@
+/src-tauri/target/
+*.pdb
+*.ldmpart
+.DS_Store
+Thumbs.db
+*.log

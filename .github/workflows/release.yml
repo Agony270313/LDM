@@ -1,0 +1,40 @@
+name: Release LDM
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Run tests
+        working-directory: src-tauri
+        run: cargo test
+
+      - name: Build release binary
+        working-directory: src-tauri
+        run: cargo build --release
+
+      - name: Package and checksum
+        shell: pwsh
+        run: |
+          Copy-Item "src-tauri/target/release/ldm.exe" "LDM-Windows-x64.exe"
+          $hash = (Get-FileHash "LDM-Windows-x64.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  LDM-Windows-x64.exe" | Set-Content -Encoding ascii "LDM-Windows-x64.exe.sha256"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            LDM-Windows-x64.exe
+            LDM-Windows-x64.exe.sha256
+          generate_release_notes: true
