@@ -1,3 +1,4 @@
+mod bridge;
 mod engine;
 mod models;
 mod updater;
@@ -9,7 +10,7 @@ use std::sync::Arc;
 use tauri::{AppHandle, State};
 
 use crate::engine::DownloadManager;
-use crate::models::{AppSettings, DownloadItem, ProbeResult, UpdateInfo};
+use crate::models::{AppSettings, DownloadItem, ProbeResult, RequestHeaders, UpdateInfo};
 
 struct AppState {
     manager: Arc<DownloadManager>,
@@ -21,13 +22,23 @@ fn get_app_version() -> String {
 }
 
 #[tauri::command]
+fn get_bridge_port() -> u16 {
+    bridge::BRIDGE_PORT
+}
+
+#[tauri::command]
 async fn list_downloads(state: State<'_, AppState>) -> Result<Vec<DownloadItem>, String> {
     Ok(state.manager.list_downloads().await)
 }
 
 #[tauri::command]
-async fn probe_url(state: State<'_, AppState>, url: String) -> Result<ProbeResult, String> {
-    state.manager.probe_url(&url).await
+async fn probe_url(
+    state: State<'_, AppState>,
+    url: String,
+    headers: Option<RequestHeaders>,
+) -> Result<ProbeResult, String> {
+    let hdrs = headers.unwrap_or_default();
+    state.manager.probe_url_with_headers(&url, &hdrs).await
 }
 
 #[tauri::command]
@@ -38,10 +49,12 @@ async fn add_download(
     save_dir: Option<String>,
     file_name: Option<String>,
     connections: Option<usize>,
+    headers: Option<RequestHeaders>,
 ) -> Result<DownloadItem, String> {
+    let hdrs = headers.unwrap_or_default();
     state
         .manager
-        .add_download(app, url, save_dir, file_name, connections)
+        .add_download_with_headers(app, url, save_dir, file_name, connections, hdrs)
         .await
 }
 
@@ -155,15 +168,18 @@ fn open_file(path: String) -> Result<(), String> {
 pub fn run() {
     let manager = Arc::new(DownloadManager::new());
     let ticker_manager = Arc::clone(&manager);
+    let bridge_manager = Arc::clone(&manager);
 
     tauri::Builder::default()
         .manage(AppState { manager })
         .setup(move |app| {
             ticker_manager.spawn_ticker(app.handle().clone());
+            bridge::spawn_bridge(app.handle().clone(), bridge_manager);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             get_app_version,
+            get_bridge_port,
             list_downloads,
             probe_url,
             add_download,

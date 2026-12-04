@@ -9,14 +9,14 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::os::windows::fs::FileExt;
 
 use futures_util::StreamExt;
-use reqwest::header::{ACCEPT_RANGES, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE, RANGE};
+use reqwest::header::{ACCEPT_RANGES, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE, COOKIE, RANGE, REFERER, USER_AGENT};
 use reqwest::Client;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::{Mutex, RwLock};
 use url::Url;
 use uuid::Uuid;
 
-use crate::models::{AppSettings, ChunkState, DownloadItem, DownloadStatus, ProbeResult, TickPayload};
+use crate::models::{AppSettings, ChunkState, DownloadItem, DownloadStatus, ProbeResult, RequestHeaders, TickPayload};
 
 const MIN_SPLIT_SIZE: u64 = 1024 * 1024;
 const WRITE_BUFFER_BYTES: usize = 256 * 1024;
@@ -33,6 +33,7 @@ pub struct DownloadManager {
     client: Client,
     downloads: Arc<RwLock<Vec<DownloadItem>>>,
     controls: Arc<Mutex<HashMap<String, ActiveControl>>>,
+    headers_map: Arc<RwLock<HashMap<String, RequestHeaders>>>,
     settings: Arc<RwLock<AppSettings>>,
     state_path: PathBuf,
     settings_path: PathBuf,
@@ -89,6 +90,7 @@ impl DownloadManager {
             client,
             downloads: Arc::new(RwLock::new(downloads)),
             controls: Arc::new(Mutex::new(HashMap::new())),
+            headers_map: Arc::new(RwLock::new(HashMap::new())),
             settings: Arc::new(RwLock::new(settings)),
             state_path,
             settings_path,
@@ -125,6 +127,14 @@ impl DownloadManager {
     }
 
     pub async fn probe_url(&self, raw_url: &str) -> Result<ProbeResult, String> {
+        self.probe_url_with_headers(raw_url, &RequestHeaders::default()).await
+    }
+
+    pub async fn probe_url_with_headers(
+        &self,
+        raw_url: &str,
+        headers: &RequestHeaders,
+    ) -> Result<ProbeResult, String> {
         let parsed = Url::parse(raw_url.trim()).map_err(|_| "Invalid URL".to_string())?;
         if parsed.scheme() != "http" && parsed.scheme() != "https" {
             return Err("Only HTTP and HTTPS URLs are supported".to_string());
@@ -137,7 +147,7 @@ impl DownloadManager {
         let mut succeeded = false;
         let mut last_err: Option<String> = None;
 
-        match self.client.head(parsed.as_str()).send().await {
+        match apply_request_headers(self.client.head(parsed.as_str()), headers).send().await {
             Ok(resp) if resp.status().is_success() => {
                 succeeded = true;
                 final_url = resp.url().to_string();
@@ -167,12 +177,12 @@ impl DownloadManager {
         }
 
         if !succeeded || total_size.is_none() || !supports_range {
-            match self
-                .client
-                .get(&final_url)
-                .header(RANGE, "bytes=0-0")
-                .send()
-                .await
+            match apply_request_headers(
+                self.client.get(&final_url).header(RANGE, "bytes=0-0"),
+                headers,
+            )
+            .send()
+            .await
             {
                 Ok(resp) if resp.status().is_success() || resp.status().as_u16() == 206 => {
                     succeeded = true;
@@ -229,7 +239,20 @@ impl DownloadManager {
         file_name: Option<String>,
         connections: Option<usize>,
     ) -> Result<DownloadItem, String> {
-        let probe = self.probe_url(&url).await?;
+        self.add_download_with_headers(app, url, save_dir, file_name, connections, RequestHeaders::default())
+            .await
+    }
+
+    pub async fn add_download_with_headers(
+        self: &Arc<Self>,
+        app: AppHandle,
+        url: String,
+        save_dir: Option<String>,
+        file_name: Option<String>,
+        connections: Option<usize>,
+        headers: RequestHeaders,
+    ) -> Result<DownloadItem, String> {
+        let probe = self.probe_url_with_headers(&url, &headers).await?;
         let settings = self.settings.read().await.clone();
 
         let dir = save_dir
@@ -283,6 +306,11 @@ impl DownloadManager {
             list.insert(0, entry.clone());
             entry
         };
+
+        if headers.referer.is_some() || headers.cookie.is_some() || headers.user_agent.is_some() {
+            let mut hmap = self.headers_map.write().await;
+            hmap.insert(item.id.clone(), headers);
+        }
 
         self.persist_state().await;
         self.start_download(app, item.id.clone()).await?;
@@ -409,6 +437,7 @@ impl DownloadManager {
         };
 
         if let Some(item) = removed {
+            self.headers_map.write().await.remove(&item.id);
             let part_path = part_file_path(&item.file_path);
             let _ = fs::remove_file(&part_path);
             if delete_file {
@@ -691,12 +720,21 @@ impl DownloadManager {
         let mut handles = Vec::new();
         let active_chunks = item.chunks.len().max(1) as u64;
 
+        let headers = self
+            .headers_map
+            .read()
+            .await
+            .get(&item.id)
+            .cloned()
+            .unwrap_or_default();
+
         for chunk in item.chunks.clone() {
             if chunk.is_done() {
                 continue;
             }
             let client = self.client.clone();
             let url = item.url.clone();
+            let req_headers = headers.clone();
             let file_ref = Arc::clone(&file);
             let stop_ref = Arc::clone(stop_flag);
             let progress_ref = Arc::clone(chunk_progress);
@@ -716,7 +754,9 @@ impl DownloadManager {
                     }
 
                     let range_header = format!("bytes={}-{}", remaining_start, chunk.end);
-                    let req = client.get(&url).header(RANGE, range_header).send().await;
+                    let req = apply_request_headers(client.get(&url).header(RANGE, range_header), &req_headers)
+                        .send()
+                        .await;
 
                     match req {
                         Ok(resp) if resp.status().as_u16() == 206 || resp.status().is_success() => {
@@ -862,9 +902,15 @@ impl DownloadManager {
         stop_flag: &Arc<AtomicBool>,
         chunk_progress: &Arc<Vec<AtomicU64>>,
     ) -> Result<(), String> {
-        let resp = self
-            .client
-            .get(&item.url)
+        let headers = self
+            .headers_map
+            .read()
+            .await
+            .get(&item.id)
+            .cloned()
+            .unwrap_or_default();
+
+        let resp = apply_request_headers(self.client.get(&item.url), &headers)
             .send()
             .await
             .map_err(|e| format!("Connection error: {e}"))?;
@@ -951,6 +997,25 @@ impl DownloadManager {
             let _ = fs::write(&self.settings_path, json);
         }
     }
+}
+
+fn apply_request_headers(mut builder: reqwest::RequestBuilder, headers: &RequestHeaders) -> reqwest::RequestBuilder {
+    if let Some(ref r) = headers.referer {
+        if !r.trim().is_empty() {
+            builder = builder.header(REFERER, r.trim());
+        }
+    }
+    if let Some(ref c) = headers.cookie {
+        if !c.trim().is_empty() {
+            builder = builder.header(COOKIE, c.trim());
+        }
+    }
+    if let Some(ref ua) = headers.user_agent {
+        if !ua.trim().is_empty() {
+            builder = builder.header(USER_AGENT, ua.trim());
+        }
+    }
+    builder
 }
 
 #[cfg(windows)]

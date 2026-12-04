@@ -110,6 +110,7 @@ const I18N = {
     toast_removed_disk: "Download and file deleted",
     toast_removed_list: "Removed from list",
     toast_cleared: "Completed downloads cleared",
+    toast_from_browser: (name) => `Captured from browser: ${name}`,
     update_pill: (v) => `Update v${v}`,
     update_up_to_date: (v) => `Up to date (v${v})`,
     update_available_line: (cur, lat, sz) => `v${cur} -> v${lat}${sz ? ` · ${sz}` : ""}`,
@@ -220,6 +221,7 @@ const I18N = {
     toast_removed_disk: "İndirme ve dosya silindi",
     toast_removed_list: "Listeden kaldırıldı",
     toast_cleared: "Tamamlananlar temizlendi",
+    toast_from_browser: (name) => `Tarayıcıdan yakalandı: ${name}`,
     update_pill: (v) => `v${v} Güncelle`,
     update_up_to_date: (v) => `Güncel (v${v})`,
     update_available_line: (cur, lat, sz) => `v${cur} -> v${lat}${sz ? ` · ${sz}` : ""}`,
@@ -238,6 +240,7 @@ const state = {
   search: "",
   version: "0.1.0",
   updateInfo: null,
+  pendingHeaders: null,
   lastStructureKey: "",
   settings: {
     default_dir: "",
@@ -304,6 +307,7 @@ const els = {
   setLimitInput: document.getElementById("setLimitInput"),
   setAutoCheck: document.getElementById("setAutoCheck"),
   settingsUpdateStatus: document.getElementById("settingsUpdateStatus"),
+  bridgeInfo: document.getElementById("bridgeInfo"),
   checkUpdateBtn: document.getElementById("checkUpdateBtn"),
   updateDialog: document.getElementById("updateDialog"),
   updateVersionLine: document.getElementById("updateVersionLine"),
@@ -632,9 +636,10 @@ function getSelectedConn() {
   return checked ? Number.parseInt(checked.value, 10) : state.settings.default_connections;
 }
 
-function openAddDialog(prefillUrl = "") {
+function openAddDialog(prefillUrl = "", prefillName = "", headers = null) {
+  state.pendingHeaders = headers;
   els.urlInput.value = prefillUrl;
-  els.nameInput.value = "";
+  els.nameInput.value = prefillName || "";
   els.dirInput.value = state.settings.default_dir;
   selectConnRadio(state.settings.default_connections);
   els.probeInfo.textContent = "";
@@ -651,7 +656,7 @@ async function runProbe() {
   els.probeInfo.className = "probe-info mono";
   els.probeBtn.disabled = true;
   try {
-    const info = await invoke("probe_url", { url });
+    const info = await invoke("probe_url", { url, headers: state.pendingHeaders });
     if (!els.nameInput.value.trim()) {
       els.nameInput.value = info.file_name;
     }
@@ -811,7 +816,8 @@ els.addForm.addEventListener("submit", async (e) => {
     const saveDir = els.dirInput.value.trim() || null;
     const fileName = els.nameInput.value.trim() || null;
     const connections = getSelectedConn();
-    await invoke("add_download", { url, saveDir, fileName, connections });
+    await invoke("add_download", { url, saveDir, fileName, connections, headers: state.pendingHeaders });
+    state.pendingHeaders = null;
     els.addDialog.close("submit");
     state.downloads = await invoke("list_downloads");
     state.lastStructureKey = "";
@@ -1021,6 +1027,8 @@ async function init() {
   try {
     state.version = await invoke("get_app_version");
     els.appVersion.textContent = state.version;
+    const bridgePort = await invoke("get_bridge_port");
+    if (els.bridgeInfo) els.bridgeInfo.textContent = `127.0.0.1:${bridgePort}`;
     state.settings = await invoke("get_settings");
     state.downloads = await invoke("list_downloads");
     applyTranslations();
@@ -1035,6 +1043,23 @@ async function init() {
         if (state.speedHistory.length > 48) state.speedHistory.shift();
         drawSparkline();
         renderList(spd);
+      });
+
+      await tauriEvent.listen("bridge-enqueued", async (event) => {
+        state.downloads = await invoke("list_downloads");
+        state.lastStructureKey = "";
+        renderList();
+        showToast(dict().toast_from_browser(event.payload || ""));
+      });
+
+      await tauriEvent.listen("bridge-prefill", (event) => {
+        const p = event.payload;
+        if (!p?.url) return;
+        const headers = (p.referer || p.cookie || p.user_agent)
+          ? { referer: p.referer || null, cookie: p.cookie || null, user_agent: p.user_agent || null }
+          : null;
+        if (els.addDialog.open) els.addDialog.close("");
+        openAddDialog(p.url, p.file_name || "", headers);
       });
     }
 

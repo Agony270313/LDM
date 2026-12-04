@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="dark">
+  <title>LDM Extension</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="shell" id="shell" data-status="offline">
+    <header class="head">
+      <div class="brand-row">
+        <span class="brand">Lyme<em>Xx</em></span>
+        <span class="tag mono">DM</span>
+      </div>
+      <div class="head-right">
+        <button type="button" class="lang-btn mono" id="langBtn">EN</button>
+      </div>
+    </header>
+
+    <div class="status-bar">
+      <span class="dot" aria-hidden="true"></span>
+      <span class="mono" id="statusText">Checking LDM...</span>
+    </div>
+
+    <div class="controls">
+      <label class="toggle-row">
+        <span>
+          <span class="lbl" data-i18n="intercept_title">Capture browser downloads</span>
+          <span class="desc" data-i18n="intercept_desc">Send downloads automatically to LDM</span>
+        </span>
+        <input type="checkbox" id="enabledToggle" role="switch">
+      </label>
+
+      <label class="toggle-row">
+        <span>
+          <span class="lbl" data-i18n="autostart_title">Start immediately</span>
+          <span class="desc" data-i18n="autostart_desc">Off: open New Download dialog first</span>
+        </span>
+        <input type="checkbox" id="autoStartToggle" role="switch">
+      </label>
+
+      <div class="size-block">
+        <span class="sec-title mono" data-i18n="min_size_label">MINIMUM FILE SIZE</span>
+        <div class="seg-control">
+          <label><input type="radio" name="minSize" value="0"><span data-i18n="size_all">All</span></label>
+          <label><input type="radio" name="minSize" value="1"><span>1 MB</span></label>
+          <label><input type="radio" name="minSize" value="5"><span>5 MB</span></label>
+          <label><input type="radio" name="minSize" value="25"><span>25 MB</span></label>
+        </div>
+      </div>
+
+      <form id="quickForm" class="quick-form">
+        <span class="sec-title mono" data-i18n="quick_label">SEND LINK TO LDM</span>
+        <div class="quick-row">
+          <input id="quickUrl" type="url" placeholder="https://..." required>
+          <button type="submit" class="btn-lime" id="sendBtn" data-i18n="send_btn">Send</button>
+        </div>
+        <p id="quickMsg" class="quick-msg mono"></p>
+      </form>
+    </div>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

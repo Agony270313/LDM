@@ -8,6 +8,13 @@ fn default_auto_check() -> bool {
     true
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RequestHeaders {
+    pub referer: Option<String>,
+    pub cookie: Option<String>,
+    pub user_agent: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum DownloadStatus {
@@ -91,6 +98,15 @@ pub struct UpdateInfo {
     pub asset_name: Option<String>,
     pub asset_size: Option<u64>,
     pub notes: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BridgePrefillPayload {
+    pub url: String,
+    pub file_name: Option<String>,
+    pub referer: Option<String>,
+    pub cookie: Option<String>,
+    pub user_agent: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
