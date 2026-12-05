@@ -10,11 +10,23 @@ use std::sync::Arc;
 
 use tauri::{AppHandle, Manager, State, WindowEvent};
 
+use crate::bridge::BridgeState;
 use crate::engine::DownloadManager;
 use crate::models::{AppSettings, DownloadItem, ProbeResult, RequestHeaders, UpdateInfo};
 
 struct AppState {
     manager: Arc<DownloadManager>,
+    bridge: Arc<BridgeState>,
+}
+
+#[tauri::command]
+fn bridge_pair_respond(state: State<'_, AppState>, request_id: String, approve: bool) -> Result<(), String> {
+    state.bridge.respond(&request_id, approve)
+}
+
+#[tauri::command]
+fn bridge_reset_pairing(state: State<'_, AppState>) {
+    state.bridge.reset_token();
 }
 
 #[tauri::command]
@@ -210,12 +222,17 @@ fn open_file(path: String) -> Result<(), String> {
 pub fn run() {
     let start_minimized = std::env::args().any(|a| a == "--minimized");
     let manager = Arc::new(DownloadManager::new());
+    let bridge_state = Arc::new(BridgeState::load(manager.data_dir()));
+    let bridge_for_server = Arc::clone(&bridge_state);
     let ticker_manager = Arc::clone(&manager);
     let bridge_manager = Arc::clone(&manager);
     let close_manager = Arc::clone(&manager);
 
     tauri::Builder::default()
-        .manage(AppState { manager })
+        .manage(AppState {
+            manager,
+            bridge: bridge_state,
+        })
         .setup(move |app| {
             let _ = system::setup_tray(app.handle());
             if start_minimized {
@@ -224,7 +241,7 @@ pub fn run() {
                 }
             }
             ticker_manager.spawn_ticker(app.handle().clone());
-            bridge::spawn_bridge(app.handle().clone(), bridge_manager);
+            bridge::spawn_bridge(app.handle().clone(), bridge_manager, bridge_for_server);
             Ok(())
         })
         .on_window_event(move |window, event| {
@@ -238,6 +255,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_app_version,
             get_bridge_port,
+            bridge_pair_respond,
+            bridge_reset_pairing,
             pick_folder,
             list_downloads,
             probe_url,

@@ -17,7 +17,7 @@
       <div class="tb-left" data-tauri-drag-region>
         <span class="brand" data-tauri-drag-region>Lyme<em>Xx</em></span>
         <span class="tb-tag mono" data-tauri-drag-region>DM</span>
-        <span class="tb-ver mono" id="appVersion" data-tauri-drag-region>0.3.1</span>
+        <span class="tb-ver mono" id="appVersion" data-tauri-drag-region>0.4.0</span>
         <button type="button" class="tb-update mono" id="updatePill" hidden></button>
       </div>
 
@@ -338,6 +338,11 @@
         </div>
 
         <div class="update-row">
+          <span class="mono muted small" data-i18n="desc_pairing">Approved browser extensions can send downloads to LDM</span>
+          <button type="button" class="btn-line" id="resetPairingBtn" data-i18n="btn_reset_pairing">Disconnect Browsers</button>
+        </div>
+
+        <div class="update-row">
           <span class="mono muted small" id="bridgeInfo">127.0.0.1:45821</span>
           <span class="mono muted small" id="settingsUpdateStatus">v0.3.0</span>
           <button type="button" class="btn-line" id="checkUpdateBtn" data-i18n="btn_check_update">Check for Updates</button>
@@ -422,6 +427,24 @@
       <footer class="dlg-foot">
         <button type="button" class="btn-line" data-close-dialog="removeDialog" data-i18n="btn_cancel" autofocus>Cancel</button>
         <button type="submit" value="remove" class="btn-coral" data-i18n="btn_remove">Remove</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog class="settings settings-sm" id="pairDialog" closedby="closerequest" aria-labelledby="pairDialogTitle">
+    <form id="pairForm" method="dialog">
+      <header class="settings-head">
+        <h1 id="pairDialogTitle" data-i18n="dlg_pair_title">Connect Browser Extension?</h1>
+      </header>
+
+      <div class="dlg-body">
+        <p class="power-text" data-i18n="dlg_pair_desc">A browser extension wants to send downloads, with your browser cookies, to LDM. Allow it only if you just clicked Connect in the LDM extension.</p>
+        <p id="pairOrigin" class="remove-name mono"></p>
+      </div>
+
+      <footer class="dlg-foot">
+        <button type="submit" value="deny" class="btn-line" data-i18n="btn_deny" autofocus>Deny</button>
+        <button type="submit" value="allow" class="btn-lime" data-i18n="btn_allow">Allow</button>
       </footer>
     </form>
   </dialog>

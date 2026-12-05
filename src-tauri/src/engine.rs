@@ -9,7 +9,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::os::windows::fs::FileExt;
 
 use futures_util::StreamExt;
-use reqwest::header::{ACCEPT_RANGES, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE, COOKIE, RANGE, REFERER, USER_AGENT};
+use reqwest::header::{
+    HeaderMap, ACCEPT_RANGES, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE, COOKIE, ETAG, IF_RANGE, LAST_MODIFIED, RANGE,
+    REFERER, USER_AGENT,
+};
 use reqwest::Client;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::{Mutex, RwLock};
@@ -22,6 +25,105 @@ const MIN_SPLIT_SIZE: u64 = 1024 * 1024;
 const MIN_STEAL_BYTES: u64 = 512 * 1024;
 const WRITE_BUFFER_BYTES: usize = 256 * 1024;
 const MAX_CHUNK_RETRIES: usize = 5;
+/// Error a chunk worker returns when the server no longer serves the bytes we resumed from:
+/// the file changed (validators or size differ) or the server ignored our Range request.
+const REMOTE_CHANGED: &str = "__ldm_remote_changed__";
+/// After this many restarts caused by `REMOTE_CHANGED`, fall back to one plain stream.
+const MAX_REMOTE_RESTARTS: u32 = 2;
+/// How often the ticker saves progress of running downloads, so a crash loses little.
+const PERSIST_INTERVAL: Duration = Duration::from_secs(10);
+/// Lowest global speed limit the limiter accepts, in bytes per second.
+const MIN_LIMIT_BPS: u64 = 16 * 1024;
+
+/// One speed budget shared by every worker of every download, so the limit set in
+/// Settings is the total, not a per-download figure. Callers reserve bytes they have
+/// already received; when the budget is in debt they sleep until it is paid back.
+pub(crate) struct RateLimiter {
+    state: StdMutex<LimiterState>,
+}
+
+struct LimiterState {
+    limit_bps: u64,
+    tokens: f64,
+    last: Instant,
+    generation: u64,
+}
+
+impl RateLimiter {
+    pub(crate) fn new(limit_bps: u64) -> Self {
+        Self {
+            state: StdMutex::new(LimiterState {
+                limit_bps: Self::normalize(limit_bps),
+                tokens: 0.0,
+                last: Instant::now(),
+                generation: 0,
+            }),
+        }
+    }
+
+    fn normalize(limit_bps: u64) -> u64 {
+        if limit_bps == 0 {
+            0
+        } else {
+            limit_bps.max(MIN_LIMIT_BPS)
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, LimiterState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) fn set_limit(&self, limit_bps: u64) {
+        let mut s = self.lock();
+        let next = Self::normalize(limit_bps);
+        if s.limit_bps != next {
+            s.limit_bps = next;
+            s.tokens = 0.0;
+            s.last = Instant::now();
+            s.generation = s.generation.wrapping_add(1);
+        }
+    }
+
+    /// Takes `bytes` from the budget and returns how long the caller has to wait.
+    fn reserve(&self, bytes: u64) -> (Duration, u64) {
+        let mut s = self.lock();
+        let now = Instant::now();
+        if s.limit_bps == 0 {
+            s.last = now;
+            return (Duration::ZERO, s.generation);
+        }
+        let rate = s.limit_bps as f64;
+        let elapsed = now.duration_since(s.last).as_secs_f64();
+        s.last = now;
+        // Allow a quarter second of burst so idle time is not saved up indefinitely.
+        s.tokens = (s.tokens + elapsed * rate).min(rate * 0.25);
+        s.tokens -= bytes as f64;
+        let wait = if s.tokens >= 0.0 {
+            Duration::ZERO
+        } else {
+            Duration::from_secs_f64(-s.tokens / rate)
+        };
+        (wait, s.generation)
+    }
+
+    fn generation(&self) -> u64 {
+        self.lock().generation
+    }
+
+    /// Waits until `bytes` fit in the budget. Returns early when the download is stopped
+    /// or the limit changes, so pause and "remove limit" take effect at once.
+    pub(crate) async fn acquire(&self, bytes: u64, stop: &AtomicBool) {
+        let (wait, generation) = self.reserve(bytes);
+        let deadline = Instant::now() + wait;
+        loop {
+            let now = Instant::now();
+            if now >= deadline || stop.load(Ordering::Relaxed) || self.generation() != generation {
+                return;
+            }
+            tokio::time::sleep((deadline - now).min(Duration::from_millis(200))).await;
+        }
+    }
+}
 
 struct LiveChunk {
     start: u64,
@@ -65,6 +167,10 @@ pub struct DownloadManager {
     headers_map: Arc<RwLock<HashMap<String, RequestHeaders>>>,
     settings: Arc<RwLock<AppSettings>>,
     minimize_to_tray: Arc<AtomicBool>,
+    limiter: Arc<RateLimiter>,
+    remote_restarts: StdMutex<HashMap<String, u32>>,
+    persist_lock: Mutex<()>,
+    data_dir: PathBuf,
     state_path: PathBuf,
     settings_path: PathBuf,
 }
@@ -74,6 +180,10 @@ impl DownloadManager {
         let data_dir = dirs::data_local_dir()
             .unwrap_or_else(|| PathBuf::from("."))
             .join("LDM");
+        Self::with_data_dir(data_dir)
+    }
+
+    pub fn with_data_dir(data_dir: PathBuf) -> Self {
         let _ = fs::create_dir_all(&data_dir);
 
         let default_dir = dirs::download_dir()
@@ -84,10 +194,7 @@ impl DownloadManager {
         let state_path = data_dir.join("downloads.json");
         let settings_path = data_dir.join("settings.json");
 
-        let settings = fs::read_to_string(&settings_path)
-            .ok()
-            .and_then(|s| serde_json::from_str::<AppSettings>(&s).ok())
-            .unwrap_or(AppSettings {
+        let settings = load_json_file::<AppSettings>(&settings_path).unwrap_or(AppSettings {
                 default_dir,
                 default_connections: 8,
                 speed_limit_kbps: 0,
@@ -100,10 +207,7 @@ impl DownloadManager {
                 post_action: "sound".to_string(),
             });
 
-        let mut downloads = fs::read_to_string(&state_path)
-            .ok()
-            .and_then(|s| serde_json::from_str::<Vec<DownloadItem>>(&s).ok())
-            .unwrap_or_default();
+        let mut downloads = load_json_file::<Vec<DownloadItem>>(&state_path).unwrap_or_default();
 
         for item in &mut downloads {
             if item.status == DownloadStatus::Downloading || item.status == DownloadStatus::Queued {
@@ -122,6 +226,7 @@ impl DownloadManager {
             .expect("failed to create http client");
 
         let minimize_to_tray = Arc::new(AtomicBool::new(settings.minimize_to_tray));
+        let limiter = Arc::new(RateLimiter::new(settings.speed_limit_kbps.saturating_mul(1024)));
 
         Self {
             client,
@@ -130,9 +235,17 @@ impl DownloadManager {
             headers_map: Arc::new(RwLock::new(HashMap::new())),
             settings: Arc::new(RwLock::new(settings)),
             minimize_to_tray,
+            limiter,
+            remote_restarts: StdMutex::new(HashMap::new()),
+            persist_lock: Mutex::new(()),
+            data_dir,
             state_path,
             settings_path,
         }
+    }
+
+    pub fn data_dir(&self) -> &Path {
+        &self.data_dir
     }
 
     pub fn client(&self) -> &Client {
@@ -171,6 +284,7 @@ impl DownloadManager {
             *guard = next.clone();
         }
         self.minimize_to_tray.store(next.minimize_to_tray, Ordering::Relaxed);
+        self.limiter.set_limit(next.speed_limit_kbps.saturating_mul(1024));
         self.persist_settings().await;
         Ok(next)
     }
@@ -202,6 +316,8 @@ impl DownloadManager {
         let mut supports_range = false;
         let mut final_url = parsed.to_string();
         let mut cd_header: Option<String> = None;
+        let mut etag: Option<String> = None;
+        let mut last_modified: Option<String> = None;
         let mut succeeded = false;
         let mut last_err: Option<String> = None;
 
@@ -225,6 +341,8 @@ impl DownloadManager {
                 if let Some(cd) = resp.headers().get(CONTENT_DISPOSITION).and_then(|v| v.to_str().ok()) {
                     cd_header = Some(cd.to_string());
                 }
+                etag = header_string(resp.headers(), ETAG);
+                last_modified = header_string(resp.headers(), LAST_MODIFIED);
             }
             Ok(resp) => {
                 last_err = Some(format!("HTTP {}", resp.status().as_u16()));
@@ -265,6 +383,12 @@ impl DownloadManager {
                             cd_header = Some(cd.to_string());
                         }
                     }
+                    if etag.is_none() {
+                        etag = header_string(resp.headers(), ETAG);
+                    }
+                    if last_modified.is_none() {
+                        last_modified = header_string(resp.headers(), LAST_MODIFIED);
+                    }
                 }
                 Ok(resp) => {
                     last_err = Some(format!("HTTP {}", resp.status().as_u16()));
@@ -286,6 +410,8 @@ impl DownloadManager {
             file_name,
             total_size,
             supports_range,
+            etag,
+            last_modified,
         })
     }
 
@@ -362,6 +488,8 @@ impl DownloadManager {
                 chunks,
                 speed_bps: 0,
                 eta_secs: None,
+                etag: probe.etag,
+                last_modified: probe.last_modified,
             };
             list.insert(0, entry.clone());
             entry
@@ -639,6 +767,7 @@ impl DownloadManager {
             let mut interval = tokio::time::interval(Duration::from_millis(250));
             let mut prev_totals: HashMap<String, (u64, Instant)> = HashMap::new();
             let mut smoothed_speeds: HashMap<String, f64> = HashMap::new();
+            let mut last_persist = Instant::now();
 
             loop {
                 interval.tick().await;
@@ -728,6 +857,13 @@ impl DownloadManager {
                     };
                     let _ = app.emit("download-tick", payload);
                 }
+
+                // Save chunk progress now and then, so after a crash a resume picks up
+                // close to where it stopped instead of at the last pause or start.
+                if active_count > 0 && last_persist.elapsed() >= PERSIST_INTERVAL {
+                    last_persist = Instant::now();
+                    manager.persist_progress_durably().await;
+                }
             }
         });
     }
@@ -798,17 +934,55 @@ impl DownloadManager {
         let was_stopped = stop_flag.load(Ordering::SeqCst);
         let was_paused = pause_mode.load(Ordering::SeqCst);
 
-        let final_status_update: Result<(), String> = match result {
-            Ok(()) if !was_stopped => {
+        // A worker error also raises `stop_flag` (to stop the other workers), so only
+        // `pause_mode` tells a user pause apart from a failure. Before, a failed chunked
+        // download was left showing "downloading" forever with no error.
+        let outcome = match result {
+            _ if was_paused => TaskOutcome::Paused,
+            Ok(()) if was_stopped => TaskOutcome::Removed,
+            Ok(()) => {
                 if Path::new(&item.file_path).exists() {
                     let _ = fs::remove_file(&item.file_path);
                 }
-                fs::rename(&part_path, &item.file_path)
-                    .map_err(|e| format!("Failed to finalize file: {e}"))
+                match fs::rename(&part_path, &item.file_path) {
+                    Ok(()) => TaskOutcome::Completed,
+                    Err(e) => TaskOutcome::Failed(format!("Failed to finalize file: {e}")),
+                }
             }
-            Ok(()) => Ok(()),
-            Err(e) => Err(e),
+            Err(e) if e == REMOTE_CHANGED => TaskOutcome::RemoteChanged,
+            Err(e) => TaskOutcome::Failed(e),
         };
+
+        let restart_plan: Option<Result<RestartPlan, String>> = if matches!(outcome, TaskOutcome::RemoteChanged) {
+            // The bytes already on disk belong to another version of the file: drop them.
+            let _ = fs::remove_file(&part_path);
+            let restarts = {
+                let mut map = self.remote_restarts.lock().unwrap_or_else(|e| e.into_inner());
+                let count = map.entry(item.id.clone()).or_insert(0);
+                *count += 1;
+                *count
+            };
+            let headers = self
+                .headers_map
+                .read()
+                .await
+                .get(&item.id)
+                .cloned()
+                .unwrap_or_default();
+            Some(
+                self.probe_url_with_headers(&item.url, &headers)
+                    .await
+                    .map(|probe| plan_remote_restart(&item, &probe, restarts)),
+            )
+        } else {
+            None
+        };
+        if matches!(outcome, TaskOutcome::Completed | TaskOutcome::Removed) {
+            self.remote_restarts
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&item.id);
+        }
 
         let mut just_completed = false;
         let final_chunks: Vec<ChunkState> = live_chunks
@@ -828,28 +1002,47 @@ impl DownloadManager {
                 entry.speed_bps = 0;
                 entry.eta_secs = None;
 
-                if was_stopped {
-                    if was_paused {
+                match &outcome {
+                    TaskOutcome::Paused => {
                         entry.status = DownloadStatus::Paused;
                         entry.error = None;
                     }
-                } else {
-                    match final_status_update {
-                        Ok(()) => {
-                            if let Some(sz) = entry.total_size {
-                                entry.downloaded = sz;
-                            } else {
-                                entry.total_size = Some(entry.downloaded);
-                            }
-                            entry.status = DownloadStatus::Completed;
-                            entry.error = None;
-                            just_completed = true;
+                    TaskOutcome::Removed => {}
+                    TaskOutcome::Completed => {
+                        if let Some(sz) = entry.total_size {
+                            entry.downloaded = sz;
+                        } else {
+                            entry.total_size = Some(entry.downloaded);
                         }
-                        Err(err) => {
-                            entry.status = DownloadStatus::Error;
-                            entry.error = Some(err);
-                        }
+                        entry.status = DownloadStatus::Completed;
+                        entry.error = None;
+                        just_completed = true;
                     }
+                    TaskOutcome::Failed(err) => {
+                        entry.status = DownloadStatus::Error;
+                        entry.error = Some(err.clone());
+                    }
+                    TaskOutcome::RemoteChanged => match &restart_plan {
+                        Some(Ok(plan)) => {
+                            entry.total_size = plan.total_size;
+                            entry.supports_range = plan.supports_range;
+                            entry.connections = plan.connections;
+                            entry.chunks = plan.chunks.clone();
+                            entry.etag = plan.etag.clone();
+                            entry.last_modified = plan.last_modified.clone();
+                            entry.downloaded = 0;
+                            entry.status = DownloadStatus::Queued;
+                            entry.error = None;
+                        }
+                        Some(Err(err)) => {
+                            entry.status = DownloadStatus::Error;
+                            entry.error = Some(format!("The file changed on the server: {err}"));
+                        }
+                        None => {
+                            entry.status = DownloadStatus::Error;
+                            entry.error = Some("The file changed on the server".to_string());
+                        }
+                    },
                 }
             }
             let payload = TickPayload {
@@ -908,7 +1101,7 @@ impl DownloadManager {
         }
 
         let target_workers = item.connections.clamp(1, 32).max(incomplete.len());
-        let worker_count = target_workers as u64;
+        let expect = Arc::new(ResumeExpectation::from_item(item));
         let mut initial_assignments: Vec<Option<Arc<LiveChunk>>> = incomplete.into_iter().map(Some).collect();
         while initial_assignments.len() < target_workers {
             initial_assignments.push(None);
@@ -923,7 +1116,8 @@ impl DownloadManager {
             let file_ref = Arc::clone(&file);
             let stop_ref = Arc::clone(stop_flag);
             let pool_ref = Arc::clone(live_chunks);
-            let settings_ref = Arc::clone(&self.settings);
+            let limiter_ref = Arc::clone(&self.limiter);
+            let expect_ref = Arc::clone(&expect);
 
             let handle = tokio::spawn(async move {
                 let mut current_opt = match first_opt {
@@ -943,8 +1137,8 @@ impl DownloadManager {
                         &file_ref,
                         &chunk,
                         &stop_ref,
-                        &settings_ref,
-                        worker_count,
+                        &limiter_ref,
+                        &expect_ref,
                     )
                     .await?;
 
@@ -1022,8 +1216,6 @@ impl DownloadManager {
         let mut stream = resp.bytes_stream();
         let mut offset = 0u64;
         let mut local_buf = Vec::with_capacity(WRITE_BUFFER_BYTES);
-        let mut pace_window_start = Instant::now();
-        let mut pace_window_bytes = 0u64;
 
         while let Some(next_chunk) = stream.next().await {
             if stop_flag.load(Ordering::Relaxed) {
@@ -1031,7 +1223,6 @@ impl DownloadManager {
             }
             let bytes = next_chunk.map_err(|e| format!("Stream error: {e}"))?;
             local_buf.extend_from_slice(&bytes);
-            pace_window_bytes += bytes.len() as u64;
 
             if local_buf.len() >= WRITE_BUFFER_BYTES {
                 let write_len = local_buf.len() as u64;
@@ -1045,19 +1236,7 @@ impl DownloadManager {
                 single_progress.store(offset, Ordering::Relaxed);
             }
 
-            let limit_kbps = self.settings.read().await.speed_limit_kbps;
-            if limit_kbps > 0 {
-                let limit_bps = (limit_kbps * 1024).max(16 * 1024);
-                let expected_secs = pace_window_bytes as f64 / limit_bps as f64;
-                let elapsed = pace_window_start.elapsed().as_secs_f64();
-                if expected_secs > elapsed {
-                    tokio::time::sleep(Duration::from_secs_f64((expected_secs - elapsed).min(0.5))).await;
-                }
-                if elapsed > 1.0 {
-                    pace_window_start = Instant::now();
-                    pace_window_bytes = 0;
-                }
-            }
+            self.limiter.acquire(bytes.len() as u64, stop_flag).await;
         }
 
         if !local_buf.is_empty() {
@@ -1078,15 +1257,48 @@ impl DownloadManager {
     async fn persist_state(&self) {
         let data = self.downloads.read().await.clone();
         if let Ok(json) = serde_json::to_string_pretty(&data) {
-            let _ = fs::write(&self.state_path, json);
+            self.write_file_atomic(self.state_path.clone(), json).await;
         }
     }
 
     async fn persist_settings(&self) {
         let data = self.settings.read().await.clone();
         if let Ok(json) = serde_json::to_string_pretty(&data) {
-            let _ = fs::write(&self.settings_path, json);
+            self.write_file_atomic(self.settings_path.clone(), json).await;
         }
+    }
+
+    /// Saves the progress of running downloads. The part files are flushed to disk first:
+    /// progress written to the JSON must never claim bytes that a power cut could still
+    /// wipe, or a later resume would skip them and leave a hole in the file.
+    async fn persist_progress_durably(&self) {
+        let (data, parts) = {
+            let list = self.downloads.read().await;
+            let parts: Vec<PathBuf> = list
+                .iter()
+                .filter(|d| d.status == DownloadStatus::Downloading && !d.chunks.is_empty())
+                .map(|d| part_file_path(&d.file_path))
+                .collect();
+            (list.clone(), parts)
+        };
+        let _ = tokio::task::spawn_blocking(move || {
+            for part in parts {
+                if let Ok(f) = OpenOptions::new().write(true).open(&part) {
+                    let _ = f.sync_data();
+                }
+            }
+        })
+        .await;
+        if let Ok(json) = serde_json::to_string_pretty(&data) {
+            self.write_file_atomic(self.state_path.clone(), json).await;
+        }
+    }
+
+    /// Writes off the async runtime, one write at a time, through a temp file and a rename
+    /// so a crash or power cut mid-write never leaves a half-written JSON file behind.
+    async fn write_file_atomic(&self, path: PathBuf, contents: String) {
+        let _guard = self.persist_lock.lock().await;
+        let _ = tokio::task::spawn_blocking(move || write_atomic(&path, contents.as_bytes())).await;
     }
 }
 
@@ -1148,8 +1360,8 @@ async fn download_one_live_chunk(
     file_ref: &Arc<fs::File>,
     chunk: &Arc<LiveChunk>,
     stop_ref: &Arc<AtomicBool>,
-    settings_ref: &Arc<RwLock<AppSettings>>,
-    worker_count: u64,
+    limiter: &Arc<RateLimiter>,
+    expect: &ResumeExpectation,
 ) -> Result<(), String> {
     let mut attempt = 0usize;
     loop {
@@ -1166,18 +1378,23 @@ async fn download_one_live_chunk(
         }
 
         let range_header = format!("bytes={}-{}", remaining_start, current_end);
-        let req = apply_request_headers(client.get(url).header(RANGE, range_header), req_headers)
-            .send()
-            .await;
+        let mut builder = client.get(url).header(RANGE, range_header);
+        if let Some(validator) = expect.if_range_value() {
+            builder = builder.header(IF_RANGE, validator);
+        }
+        let req = apply_request_headers(builder, req_headers).send().await;
 
         match req {
             Ok(resp) if resp.status().as_u16() == 206 || resp.status().is_success() => {
+                // Never write bytes that may come from another version of the file, or from
+                // another offset: that is how resumed downloads used to end up corrupt.
+                if !expect.response_matches(resp.status().as_u16(), resp.headers(), remaining_start) {
+                    return Err(REMOTE_CHANGED.to_string());
+                }
                 let mut stream = resp.bytes_stream();
                 let mut offset = remaining_start;
                 let mut local_buf = Vec::with_capacity(WRITE_BUFFER_BYTES);
                 let mut stream_err: Option<String> = None;
-                let mut pace_window_start = Instant::now();
-                let mut pace_window_bytes = 0u64;
 
                 while let Some(next_chunk) = stream.next().await {
                     if stop_ref.load(Ordering::Relaxed) {
@@ -1194,7 +1411,6 @@ async fn download_one_live_chunk(
                             let take = len.min(remaining) as usize;
                             if take > 0 {
                                 local_buf.extend_from_slice(&bytes[..take]);
-                                pace_window_bytes += take as u64;
                             }
 
                             if local_buf.len() >= WRITE_BUFFER_BYTES {
@@ -1219,20 +1435,7 @@ async fn download_one_live_chunk(
                                 }
                             }
 
-                            let limit_kbps = settings_ref.read().await.speed_limit_kbps;
-                            if limit_kbps > 0 {
-                                let per_chunk_bps = ((limit_kbps * 1024) / worker_count).max(16 * 1024);
-                                let expected_secs = pace_window_bytes as f64 / per_chunk_bps as f64;
-                                let elapsed = pace_window_start.elapsed().as_secs_f64();
-                                if expected_secs > elapsed {
-                                    let sleep_dur = Duration::from_secs_f64((expected_secs - elapsed).min(0.5));
-                                    tokio::time::sleep(sleep_dur).await;
-                                }
-                                if elapsed > 1.0 {
-                                    pace_window_start = Instant::now();
-                                    pace_window_bytes = 0;
-                                }
-                            }
+                            limiter.acquire(take as u64, stop_ref).await;
 
                             if offset + local_buf.len() as u64 > chunk.end.load(Ordering::Acquire) {
                                 break;
@@ -1295,6 +1498,160 @@ async fn download_one_live_chunk(
             }
         }
     }
+}
+
+enum TaskOutcome {
+    Completed,
+    Paused,
+    Removed,
+    Failed(String),
+    RemoteChanged,
+}
+
+struct RestartPlan {
+    total_size: Option<u64>,
+    supports_range: bool,
+    connections: usize,
+    chunks: Vec<ChunkState>,
+    etag: Option<String>,
+    last_modified: Option<String>,
+}
+
+/// Decides how to start over after `REMOTE_CHANGED`. When a fresh probe shows the very
+/// same file (or this keeps happening), the server is not honouring Range requests
+/// reliably, so the download continues as one plain stream instead of looping.
+fn plan_remote_restart(item: &DownloadItem, probe: &ProbeResult, restarts: u32) -> RestartPlan {
+    let same_file = probe.total_size == item.total_size
+        && probe.etag == item.etag
+        && probe.last_modified == item.last_modified;
+    let ranges_unreliable = same_file || restarts > MAX_REMOTE_RESTARTS;
+    let supports_range = probe.supports_range && !ranges_unreliable;
+    let chunks = build_chunks(probe.total_size, supports_range, item.connections.max(1));
+    RestartPlan {
+        total_size: probe.total_size,
+        supports_range,
+        connections: chunks.len().max(1),
+        chunks,
+        etag: probe.etag.clone(),
+        last_modified: probe.last_modified.clone(),
+    }
+}
+
+/// What a range response has to look like for its bytes to be safe to write.
+struct ResumeExpectation {
+    total_size: Option<u64>,
+    etag: Option<String>,
+    last_modified: Option<String>,
+}
+
+impl ResumeExpectation {
+    fn from_item(item: &DownloadItem) -> Self {
+        Self {
+            total_size: item.total_size,
+            etag: item.etag.clone(),
+            last_modified: item.last_modified.clone(),
+        }
+    }
+
+    /// `If-Range` needs a strong validator: a strong ETag, else the Last-Modified date.
+    fn if_range_value(&self) -> Option<&str> {
+        match self.etag.as_deref() {
+            Some(tag) if !tag.starts_with("W/") => Some(tag),
+            _ => self.last_modified.as_deref(),
+        }
+    }
+
+    fn response_matches(&self, status: u16, headers: &HeaderMap, requested_start: u64) -> bool {
+        let resp_etag = header_string(headers, ETAG);
+        match (self.etag.as_deref(), resp_etag.as_deref()) {
+            (Some(ours), Some(theirs)) => {
+                if strip_weak(ours) != strip_weak(theirs) {
+                    return false;
+                }
+            }
+            _ => {
+                if let (Some(ours), Some(theirs)) = (self.last_modified.as_deref(), header_string(headers, LAST_MODIFIED)) {
+                    if ours != theirs {
+                        return false;
+                    }
+                }
+            }
+        }
+
+        if status == 206 {
+            if let Some(cr) = header_string(headers, CONTENT_RANGE) {
+                if parse_content_range_start(&cr).is_some_and(|start| start != requested_start) {
+                    return false;
+                }
+                if let (Some(expected), Some(total)) = (self.total_size, parse_content_range_total(&cr)) {
+                    if expected != total {
+                        return false;
+                    }
+                }
+            }
+            true
+        } else {
+            // A 200 carries the whole file from byte 0: either the server ignored Range or
+            // If-Range told it the file changed. Only usable when we asked for byte 0 anyway.
+            if requested_start != 0 {
+                return false;
+            }
+            let len = headers
+                .get(CONTENT_LENGTH)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.parse::<u64>().ok());
+            match (self.total_size, len) {
+                (Some(expected), Some(len)) => expected == len,
+                _ => true,
+            }
+        }
+    }
+}
+
+fn strip_weak(tag: &str) -> &str {
+    tag.strip_prefix("W/").unwrap_or(tag)
+}
+
+fn header_string(headers: &HeaderMap, name: reqwest::header::HeaderName) -> Option<String> {
+    headers
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// Reads a JSON file. If it exists but cannot be parsed, it is kept aside as
+/// `<name>.corrupt-<unix time>` instead of being overwritten by the next save.
+fn load_json_file<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
+    let text = fs::read_to_string(path).ok()?;
+    match serde_json::from_str::<T>(&text) {
+        Ok(v) => Some(v),
+        Err(_) => {
+            let stamp = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let mut aside = path.as_os_str().to_owned();
+            aside.push(format!(".corrupt-{stamp}"));
+            let _ = fs::copy(path, PathBuf::from(aside));
+            None
+        }
+    }
+}
+
+/// Write to `<path>.tmp`, flush it to disk, then rename it over `path`. On Windows the
+/// rename replaces the old file in one step, so readers see either the old or the new file.
+pub(crate) fn write_atomic(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    {
+        let mut f = fs::File::create(&tmp)?;
+        f.write_all(contents)?;
+        f.sync_all()?;
+    }
+    fs::rename(&tmp, path)
 }
 
 pub fn category_subfolder(file_name: &str) -> Option<&'static str> {
@@ -1406,6 +1763,12 @@ fn build_chunks(total_size: Option<u64>, supports_range: bool, connections: usiz
         cursor = end + 1;
     }
     chunks
+}
+
+fn parse_content_range_start(header: &str) -> Option<u64> {
+    let rest = header.trim().strip_prefix("bytes")?.trim_start();
+    let dash = rest.find('-')?;
+    rest[..dash].trim().parse::<u64>().ok()
 }
 
 fn parse_content_range_total(header: &str) -> Option<u64> {
@@ -1576,10 +1939,47 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
+    #[derive(Clone, Copy, Default)]
+    struct ServerOpts {
+        slow_start_zero: bool,
+        /// ETag the server reports; `If-Range` with any other value gets the full file.
+        etag: Option<&'static str>,
+        /// Answer every GET with 200 and the whole file, ignoring Range.
+        ignore_ranges: bool,
+    }
+
+    fn test_manager() -> (DownloadManager, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("ldm_mgr_{}", Uuid::new_v4()));
+        (DownloadManager::with_data_dir(dir.clone()), dir)
+    }
+
+    fn test_item(id: &str, url: String, path: &Path, size: u64, conns: usize, chunks: Vec<ChunkState>) -> DownloadItem {
+        DownloadItem {
+            id: id.to_string(),
+            url,
+            file_name: "sample.bin".to_string(),
+            save_dir: std::env::temp_dir().to_string_lossy().to_string(),
+            file_path: path.to_string_lossy().to_string(),
+            total_size: Some(size),
+            downloaded: chunks.iter().map(|c| c.downloaded).sum(),
+            supports_range: true,
+            connections: conns,
+            status: DownloadStatus::Downloading,
+            error: None,
+            created_at: 0,
+            chunks,
+            speed_bps: 0,
+            eta_secs: None,
+            etag: None,
+            last_modified: None,
+        }
+    }
+
     async fn spawn_range_server(
         payload: Arc<Vec<u8>>,
-        slow_start_zero: bool,
+        opts: ServerOpts,
     ) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
+        let slow_start_zero = opts.slow_start_zero;
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let handle = tokio::spawn(async move {
@@ -1597,7 +1997,13 @@ mod tests {
                     let first_line = req_str.lines().next().unwrap_or("");
                     let is_head = first_line.starts_with("HEAD ");
                     let mut range_pair: Option<(usize, usize)> = None;
+                    let mut if_range: Option<String> = None;
                     for line in req_str.lines() {
+                        if let Some((k, v)) = line.split_once(':') {
+                            if k.trim().eq_ignore_ascii_case("if-range") {
+                                if_range = Some(v.trim().to_string());
+                            }
+                        }
                         if let Some(rest) = line.strip_prefix("Range: bytes=").or_else(|| line.strip_prefix("range: bytes=")) {
                             let parts: Vec<&str> = rest.trim().split('-').collect();
                             if parts.len() == 2 {
@@ -1608,16 +2014,26 @@ mod tests {
                         }
                     }
 
+                    let etag_line = opts.etag.map(|e| format!("ETag: {e}\r\n")).unwrap_or_default();
+                    if opts.ignore_ranges {
+                        range_pair = None;
+                    }
+                    if let (Some(sent), Some(current)) = (if_range.as_deref(), opts.etag) {
+                        if sent != current {
+                            range_pair = None;
+                        }
+                    }
+
                     if is_head {
                         let resp = format!(
-                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nContent-Disposition: attachment; filename=\"sample.bin\"\r\nConnection: close\r\n\r\n",
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\n{etag_line}Content-Disposition: attachment; filename=\"sample.bin\"\r\nConnection: close\r\n\r\n",
                             data.len()
                         );
                         let _ = socket.write_all(resp.as_bytes()).await;
                     } else if let Some((s, e)) = range_pair {
                         let slice = &data[s..=e];
                         let header = format!(
-                            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {}-{}/{}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+                            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {}-{}/{}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\n{etag_line}Connection: close\r\n\r\n",
                             s,
                             e,
                             data.len(),
@@ -1636,7 +2052,7 @@ mod tests {
                         }
                     } else {
                         let header = format!(
-                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\n{etag_line}Connection: close\r\n\r\n",
                             data.len()
                         );
                         let _ = socket.write_all(header.as_bytes()).await;
@@ -1690,37 +2106,23 @@ mod tests {
     #[tokio::test]
     async fn parallel_range_download_matches_payload_exactly() {
         let payload: Arc<Vec<u8>> = Arc::new((0..(4 * 1024 * 1024 + 137)).map(|i| ((i * 31 + 7) % 251) as u8).collect());
-        let (addr, server_task) = spawn_range_server(Arc::clone(&payload), false).await;
+        let (addr, server_task) = spawn_range_server(Arc::clone(&payload), ServerOpts { etag: Some("\"v1\""), ..Default::default() }).await;
 
-        let mgr = DownloadManager::new();
+        let (mgr, dir) = test_manager();
         let url = format!("http://{}/sample.bin", addr);
         let probe = mgr.probe_url_with_headers(&url, &RequestHeaders::default()).await.unwrap();
         assert_eq!(probe.file_name, "sample.bin");
         assert_eq!(probe.total_size, Some(payload.len() as u64));
         assert!(probe.supports_range);
+        assert_eq!(probe.etag.as_deref(), Some("\"v1\""));
 
         let chunks = build_chunks(probe.total_size, true, 8);
         let temp_file = std::env::temp_dir().join(format!("ldm_test_{}.bin", Uuid::new_v4()));
         let file = OpenOptions::new().create(true).read(true).write(true).open(&temp_file).unwrap();
         file.set_len(payload.len() as u64).unwrap();
 
-        let item = DownloadItem {
-            id: "test".to_string(),
-            url,
-            file_name: "sample.bin".to_string(),
-            save_dir: std::env::temp_dir().to_string_lossy().to_string(),
-            file_path: temp_file.to_string_lossy().to_string(),
-            total_size: Some(payload.len() as u64),
-            downloaded: 0,
-            supports_range: true,
-            connections: 8,
-            status: DownloadStatus::Downloading,
-            error: None,
-            created_at: 0,
-            chunks: chunks.clone(),
-            speed_bps: 0,
-            eta_secs: None,
-        };
+        let mut item = test_item("test", url, &temp_file, payload.len() as u64, 8, chunks.clone());
+        item.etag = probe.etag.clone();
 
         let stop_flag = Arc::new(AtomicBool::new(false));
         let live_chunks = Arc::new(StdMutex::new(chunks.iter().map(LiveChunk::from_state).collect()));
@@ -1730,6 +2132,7 @@ mod tests {
 
         let written = fs::read(&temp_file).unwrap();
         let _ = fs::remove_file(&temp_file);
+        let _ = fs::remove_dir_all(&dir);
         assert_eq!(written.len(), payload.len());
         assert_eq!(written, *payload);
     }
@@ -1737,9 +2140,9 @@ mod tests {
     #[tokio::test]
     async fn dynamic_chunk_stealing_completes_byte_exact() {
         let payload: Arc<Vec<u8>> = Arc::new((0..(6 * 1024 * 1024 + 91)).map(|i| ((i * 19 + 11) % 239) as u8).collect());
-        let (addr, server_task) = spawn_range_server(Arc::clone(&payload), true).await;
+        let (addr, server_task) = spawn_range_server(Arc::clone(&payload), ServerOpts { slow_start_zero: true, ..Default::default() }).await;
 
-        let mgr = DownloadManager::new();
+        let (mgr, dir) = test_manager();
         let url = format!("http://{}/sample.bin", addr);
         let chunks = build_chunks(Some(payload.len() as u64), true, 2);
         assert_eq!(chunks.len(), 2);
@@ -1748,23 +2151,7 @@ mod tests {
         let file = OpenOptions::new().create(true).read(true).write(true).open(&temp_file).unwrap();
         file.set_len(payload.len() as u64).unwrap();
 
-        let item = DownloadItem {
-            id: "steal-test".to_string(),
-            url,
-            file_name: "sample.bin".to_string(),
-            save_dir: std::env::temp_dir().to_string_lossy().to_string(),
-            file_path: temp_file.to_string_lossy().to_string(),
-            total_size: Some(payload.len() as u64),
-            downloaded: 0,
-            supports_range: true,
-            connections: 2,
-            status: DownloadStatus::Downloading,
-            error: None,
-            created_at: 0,
-            chunks: chunks.clone(),
-            speed_bps: 0,
-            eta_secs: None,
-        };
+        let item = test_item("steal-test", url, &temp_file, payload.len() as u64, 2, chunks.clone());
 
         let stop_flag = Arc::new(AtomicBool::new(false));
         let live_chunks = Arc::new(StdMutex::new(chunks.iter().map(LiveChunk::from_state).collect()));
@@ -1777,16 +2164,17 @@ mod tests {
 
         let written = fs::read(&temp_file).unwrap();
         let _ = fs::remove_file(&temp_file);
+        let _ = fs::remove_dir_all(&dir);
         assert_eq!(written.len(), payload.len());
         assert_eq!(written, *payload);
     }
 
-    #[tokio::test]
-    async fn resume_from_partial_chunks_matches_payload_exactly() {
+    /// Prefills every chunk with its first 100 000 bytes, then resumes against `opts`.
+    async fn resume_against(opts: ServerOpts, stored_etag: Option<&str>) -> (Result<(), String>, Vec<u8>, Arc<Vec<u8>>) {
         let payload: Arc<Vec<u8>> = Arc::new((0..(2 * 1024 * 1024 + 55)).map(|i| ((i * 17 + 3) % 241) as u8).collect());
-        let (addr, server_task) = spawn_range_server(Arc::clone(&payload), false).await;
+        let (addr, server_task) = spawn_range_server(Arc::clone(&payload), opts).await;
 
-        let mgr = DownloadManager::new();
+        let (mgr, dir) = test_manager();
         let url = format!("http://{}/sample.bin", addr);
         let mut chunks = build_chunks(Some(payload.len() as u64), true, 4);
         let temp_file = std::env::temp_dir().join(format!("ldm_resume_{}.bin", Uuid::new_v4()));
@@ -1800,33 +2188,165 @@ mod tests {
             ch.downloaded = prefill as u64;
         }
 
-        let item = DownloadItem {
-            id: "resume-test".to_string(),
-            url,
-            file_name: "sample.bin".to_string(),
-            save_dir: std::env::temp_dir().to_string_lossy().to_string(),
-            file_path: temp_file.to_string_lossy().to_string(),
-            total_size: Some(payload.len() as u64),
-            downloaded: 400_000,
-            supports_range: true,
-            connections: 4,
-            status: DownloadStatus::Downloading,
-            error: None,
-            created_at: 0,
-            chunks: chunks.clone(),
-            speed_bps: 0,
-            eta_secs: None,
-        };
+        let mut item = test_item("resume-test", url, &temp_file, payload.len() as u64, 4, chunks.clone());
+        item.etag = stored_etag.map(str::to_string);
 
         let stop_flag = Arc::new(AtomicBool::new(false));
         let live_chunks = Arc::new(StdMutex::new(chunks.iter().map(LiveChunk::from_state).collect()));
 
-        mgr.download_chunks_dynamic(Arc::new(file), &item, &stop_flag, &live_chunks).await.unwrap();
+        let result = mgr.download_chunks_dynamic(Arc::new(file), &item, &stop_flag, &live_chunks).await;
         server_task.abort();
 
         let written = fs::read(&temp_file).unwrap();
         let _ = fs::remove_file(&temp_file);
-        assert_eq!(written.len(), payload.len());
+        let _ = fs::remove_dir_all(&dir);
+        (result, written, payload)
+    }
+
+    #[tokio::test]
+    async fn resume_from_partial_chunks_matches_payload_exactly() {
+        let (result, written, payload) = resume_against(ServerOpts::default(), None).await;
+        result.unwrap();
         assert_eq!(written, *payload);
+    }
+
+    #[tokio::test]
+    async fn resume_with_unchanged_etag_matches_payload_exactly() {
+        let (result, written, payload) = resume_against(ServerOpts { etag: Some("\"v1\""), ..Default::default() }, Some("\"v1\"")).await;
+        result.unwrap();
+        assert_eq!(written, *payload);
+    }
+
+    #[tokio::test]
+    async fn resume_stops_when_file_changed_on_server() {
+        // We saved "v1"; the server now has "v2" and answers If-Range with the whole file.
+        let (result, written, payload) = resume_against(ServerOpts { etag: Some("\"v2\""), ..Default::default() }, Some("\"v1\"")).await;
+        assert_eq!(result.unwrap_err(), REMOTE_CHANGED);
+        // Nothing was written past the prefilled parts: no foreign bytes were stitched in.
+        let chunks = build_chunks(Some(payload.len() as u64), true, 4);
+        for ch in chunks {
+            let gap = (ch.start + 100_000) as usize..(ch.start + 120_000) as usize;
+            assert!(written[gap].iter().all(|&b| b == 0), "chunk at {} got bytes from a changed file", ch.start);
+        }
+    }
+
+    #[tokio::test]
+    async fn resume_stops_when_server_ignores_range() {
+        let (result, _, _) = resume_against(ServerOpts { ignore_ranges: true, ..Default::default() }, None).await;
+        assert_eq!(result.unwrap_err(), REMOTE_CHANGED);
+    }
+
+    #[test]
+    fn expectation_rejects_mismatched_responses() {
+        let mut item = test_item("x", "http://h/f".into(), Path::new("f"), 1000, 1, Vec::new());
+        item.etag = Some("\"abc\"".into());
+        let expect = ResumeExpectation::from_item(&item);
+        assert_eq!(expect.if_range_value(), Some("\"abc\""));
+
+        let mut h = HeaderMap::new();
+        h.insert(CONTENT_RANGE, "bytes 500-999/1000".parse().unwrap());
+        h.insert(ETAG, "\"abc\"".parse().unwrap());
+        assert!(expect.response_matches(206, &h, 500));
+        assert!(!expect.response_matches(206, &h, 400), "wrong start offset");
+
+        h.insert(CONTENT_RANGE, "bytes 500-999/2000".parse().unwrap());
+        assert!(!expect.response_matches(206, &h, 500), "size changed");
+
+        h.insert(CONTENT_RANGE, "bytes 500-999/1000".parse().unwrap());
+        h.insert(ETAG, "\"def\"".parse().unwrap());
+        assert!(!expect.response_matches(206, &h, 500), "etag changed");
+
+        let mut full = HeaderMap::new();
+        full.insert(CONTENT_LENGTH, "1000".parse().unwrap());
+        full.insert(ETAG, "\"abc\"".parse().unwrap());
+        assert!(expect.response_matches(200, &full, 0));
+        assert!(!expect.response_matches(200, &full, 500), "200 for a mid-file range");
+
+        item.etag = Some("W/\"weak\"".into());
+        item.last_modified = Some("Wed, 21 Oct 2015 07:28:00 GMT".into());
+        let weak = ResumeExpectation::from_item(&item);
+        assert_eq!(weak.if_range_value(), Some("Wed, 21 Oct 2015 07:28:00 GMT"));
+    }
+
+    #[test]
+    fn restart_plan_falls_back_to_one_stream_when_file_is_the_same() {
+        let mut item = test_item("x", "http://h/f".into(), Path::new("f"), 8 * 1024 * 1024, 8, Vec::new());
+        item.etag = Some("\"a\"".into());
+        let mut probe = ProbeResult {
+            final_url: "http://h/f".into(),
+            file_name: "f".into(),
+            total_size: Some(9 * 1024 * 1024),
+            supports_range: true,
+            etag: Some("\"b\"".into()),
+            last_modified: None,
+        };
+        let changed = plan_remote_restart(&item, &probe, 1);
+        assert!(changed.supports_range);
+        assert_eq!(changed.chunks.len(), 8);
+        assert_eq!(changed.etag.as_deref(), Some("\"b\""));
+        assert_eq!(changed.total_size, Some(9 * 1024 * 1024));
+
+        let looping = plan_remote_restart(&item, &probe, MAX_REMOTE_RESTARTS + 1);
+        assert!(!looping.supports_range);
+
+        probe.total_size = item.total_size;
+        probe.etag = item.etag.clone();
+        let same = plan_remote_restart(&item, &probe, 1);
+        assert!(!same.supports_range, "same file again means the server mishandles ranges");
+        assert_eq!(same.connections, 1);
+    }
+
+    #[test]
+    fn rate_limiter_budget_is_shared() {
+        let limiter = RateLimiter::new(100 * 1024);
+        let (first, _) = limiter.reserve(100 * 1024);
+        let (second, _) = limiter.reserve(100 * 1024);
+        // Two callers taking 100 KB each from a 100 KB/s budget wait ~1 s and ~2 s.
+        assert!(first.as_secs_f64() > 0.9 && first.as_secs_f64() <= 1.01, "{first:?}");
+        assert!(second.as_secs_f64() > 1.9 && second.as_secs_f64() <= 2.01, "{second:?}");
+
+        limiter.set_limit(0);
+        assert_eq!(limiter.reserve(10 * 1024 * 1024).0, Duration::ZERO);
+
+        limiter.set_limit(1);
+        let (floored, _) = limiter.reserve(MIN_LIMIT_BPS);
+        assert!(floored.as_secs_f64() <= 1.01, "limit is floored at 16 KB/s: {floored:?}");
+    }
+
+    #[tokio::test]
+    async fn rate_limiter_wakes_when_limit_is_removed() {
+        let limiter = Arc::new(RateLimiter::new(16 * 1024));
+        limiter.reserve(160 * 1024); // ~10 s of debt
+        let stop = AtomicBool::new(false);
+        let l2 = Arc::clone(&limiter);
+        let remover = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            l2.set_limit(0);
+        });
+        let started = Instant::now();
+        limiter.acquire(1024, &stop).await;
+        remover.await.unwrap();
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn atomic_write_replaces_and_corrupt_state_is_kept_aside() {
+        let dir = std::env::temp_dir().join(format!("ldm_state_{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("downloads.json");
+
+        write_atomic(&path, b"[1,2]").unwrap();
+        write_atomic(&path, b"[3]").unwrap();
+        assert_eq!(load_json_file::<Vec<u32>>(&path), Some(vec![3]));
+        assert!(!dir.join("downloads.json.tmp").exists());
+
+        fs::write(&path, b"[3, 4").unwrap();
+        assert_eq!(load_json_file::<Vec<u32>>(&path), None);
+        let kept = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .any(|e| e.file_name().to_string_lossy().starts_with("downloads.json.corrupt-"));
+        assert!(kept, "unreadable state file should be kept for recovery");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

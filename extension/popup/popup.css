@@ -118,6 +118,33 @@ body {
   border-color: rgba(200, 245, 66, .3);
 }
 
+.pair-block {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid rgba(255, 106, 61, .35);
+}
+
+.pair-block[hidden] {
+  display: none;
+}
+
+.pair-text {
+  margin: 0;
+  flex: 1;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text);
+}
+
+.pair-block .btn-lime:disabled {
+  opacity: .6;
+  cursor: default;
+}
+
 .controls {
   display: flex;
   flex-direction: column;

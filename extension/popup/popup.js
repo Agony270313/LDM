@@ -3,6 +3,13 @@ const I18N = {
     checking: "Checking LDM...",
     online: (v) => `Connected · LDM v${v}`,
     offline: "LDM not running (browser handles downloads)",
+    unpaired: (v) => `LDM v${v} found · not connected`,
+    outdated: "This LDM version is too old. Update the LDM app to 0.4.0 or later.",
+    pair_desc: "Connect this browser to LDM. LDM will ask you to allow it.",
+    pair_btn: "Connect",
+    pair_waiting: "Click Allow in the LDM window...",
+    pair_denied: "Connection was denied in LDM.",
+    pair_failed: "Could not connect. Is LDM running?",
     intercept_title: "Capture browser downloads",
     intercept_desc: "Send downloads automatically to LDM",
     autostart_title: "Start immediately",
@@ -18,6 +25,13 @@ const I18N = {
     checking: "LDM kontrol ediliyor...",
     online: (v) => `Bağlı · LDM v${v}`,
     offline: "LDM kapalı (tarayıcı normal indirir)",
+    unpaired: (v) => `LDM v${v} bulundu · bağlı değil`,
+    outdated: "Bu LDM sürümü çok eski. LDM uygulamasını 0.4.0 veya üstüne güncelleyin.",
+    pair_desc: "Bu tarayıcıyı LDM'e bağlayın. LDM izin vermenizi isteyecek.",
+    pair_btn: "Bağlan",
+    pair_waiting: "LDM penceresinde İzin Ver'e tıklayın...",
+    pair_denied: "Bağlantı LDM'de reddedildi.",
+    pair_failed: "Bağlanılamadı. LDM açık mı?",
     intercept_title: "Tarayıcı indirmelerini yakala",
     intercept_desc: "İndirmeleri otomatik LDM'e gönder",
     autostart_title: "Hemen başlat",
@@ -47,6 +61,9 @@ const els = {
   quickForm: document.getElementById("quickForm"),
   quickUrl: document.getElementById("quickUrl"),
   quickMsg: document.getElementById("quickMsg"),
+  pairBlock: document.getElementById("pairBlock"),
+  pairText: document.getElementById("pairText"),
+  pairBtn: document.getElementById("pairBtn"),
 };
 
 let currentLang = "en";
@@ -69,15 +86,30 @@ function renderTexts() {
 
 function renderStatus() {
   const dict = t();
+  const version = lastHealth?.health?.version || "?";
+  els.pairBlock.hidden = true;
   if (lastHealth === null) {
     els.statusText.textContent = dict.checking;
-  } else if (lastHealth?.ok) {
+  } else if (lastHealth.ok && lastHealth.paired) {
     els.shell.dataset.status = "online";
-    els.statusText.textContent = dict.online(lastHealth.version || "0.2.0");
+    els.statusText.textContent = dict.online(version);
+  } else if (lastHealth.ok && lastHealth.outdated) {
+    els.shell.dataset.status = "offline";
+    els.statusText.textContent = dict.outdated;
+  } else if (lastHealth.ok) {
+    els.shell.dataset.status = "offline";
+    els.statusText.textContent = dict.unpaired(version);
+    els.pairBlock.hidden = false;
   } else {
     els.shell.dataset.status = "offline";
     els.statusText.textContent = dict.offline;
   }
+}
+
+async function refreshHealth() {
+  const res = await chrome.runtime.sendMessage({ type: "check-health" });
+  lastHealth = res || { ok: false };
+  renderStatus();
 }
 
 async function init() {
@@ -90,10 +122,26 @@ async function init() {
   }
   renderTexts();
 
-  const res = await chrome.runtime.sendMessage({ type: "check-health" });
-  lastHealth = res?.ok ? res.health : { ok: false };
-  renderStatus();
+  await refreshHealth();
 }
+
+els.pairBtn.addEventListener("click", async () => {
+  const dict = t();
+  els.pairBtn.disabled = true;
+  els.pairText.textContent = dict.pair_waiting;
+  const res = await chrome.runtime.sendMessage({ type: "pair" });
+  els.pairBtn.disabled = false;
+  if (res?.ok) {
+    await refreshHealth();
+    return;
+  }
+  els.pairText.textContent = res?.error === "denied" ? dict.pair_denied : dict.pair_failed;
+});
+
+// Pairing finishes in the background even if this popup closed while LDM had focus.
+chrome.storage.onChanged.addListener((changes) => {
+  if (changes.pairToken) refreshHealth();
+});
 
 els.langBtn.addEventListener("click", async () => {
   currentLang = currentLang === "tr" ? "en" : "tr";

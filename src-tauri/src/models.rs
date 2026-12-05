@@ -78,6 +78,12 @@ pub struct DownloadItem {
     pub speed_bps: u64,
     #[serde(default)]
     pub eta_secs: Option<u64>,
+    /// Server validators captured when the download was probed. Used with `If-Range`
+    /// so a resume never stitches bytes from two different versions of a file.
+    #[serde(default)]
+    pub etag: Option<String>,
+    #[serde(default)]
+    pub last_modified: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -107,6 +113,10 @@ pub struct ProbeResult {
     pub file_name: String,
     pub total_size: Option<u64>,
     pub supports_range: bool,
+    #[serde(default)]
+    pub etag: Option<String>,
+    #[serde(default)]
+    pub last_modified: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -136,4 +146,10 @@ pub struct TickPayload {
     pub downloads: Vec<DownloadItem>,
     pub total_speed_bps: u64,
     pub active_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BridgePairRequestPayload {
+    pub request_id: String,
+    pub origin: String,
 }

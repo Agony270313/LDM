@@ -72,7 +72,7 @@ const I18N = {
     lbl_default_dir: "Default Save Folder",
     lbl_default_conns: "Parts (1-32)",
     lbl_max_conc: "Queue (1-10)",
-    lbl_speed_kbps: "Limit (KB/s)",
+    lbl_speed_kbps: "Total limit (KB/s)",
     lbl_tray: "Minimize to tray on close",
     desc_tray: "Keeps browser extension capture active in background",
     lbl_startup: "Launch on Windows startup",
@@ -129,6 +129,14 @@ const I18N = {
     toast_removed_list: "Removed from list",
     toast_cleared: "Completed downloads cleared",
     toast_from_browser: (name) => `Captured from browser: ${name}`,
+    dlg_pair_title: "Connect Browser Extension?",
+    dlg_pair_desc: "A browser extension wants to send downloads, with your browser cookies, to LDM. Allow it only if you just clicked Connect in the LDM extension.",
+    btn_allow: "Allow",
+    btn_deny: "Deny",
+    desc_pairing: "Approved browser extensions can send downloads to LDM",
+    btn_reset_pairing: "Disconnect Browsers",
+    toast_paired: "Browser extension connected",
+    toast_pairing_reset: "All browsers disconnected. Click Connect in the extension to pair again.",
     toast_all_done: "All downloads completed",
     update_pill: (v) => `Update v${v}`,
     update_up_to_date: (v) => `Up to date (v${v})`,
@@ -204,7 +212,7 @@ const I18N = {
     lbl_default_dir: "Varsayılan Kayıt Klasörü",
     lbl_default_conns: "Parça (1-32)",
     lbl_max_conc: "Kuyruk (1-10)",
-    lbl_speed_kbps: "Limit (KB/s)",
+    lbl_speed_kbps: "Toplam limit (KB/s)",
     lbl_tray: "Kapatınca sistem tepsisine gizle",
     desc_tray: "Tarayıcı eklentisi arka planda yakalamaya devam eder",
     lbl_startup: "Windows açılışında başlat",
@@ -261,6 +269,14 @@ const I18N = {
     toast_removed_list: "Listeden kaldırıldı",
     toast_cleared: "Tamamlananlar temizlendi",
     toast_from_browser: (name) => `Tarayıcıdan yakalandı: ${name}`,
+    dlg_pair_title: "Tarayıcı Eklentisi Bağlansın mı?",
+    dlg_pair_desc: "Bir tarayıcı eklentisi LDM'e indirme (ve tarayıcı çerezlerini) göndermek istiyor. Sadece az önce LDM eklentisinde Bağlan'a tıkladıysanız izin verin.",
+    btn_allow: "İzin Ver",
+    btn_deny: "Reddet",
+    desc_pairing: "İzin verilen tarayıcı eklentileri LDM'e indirme gönderebilir",
+    btn_reset_pairing: "Tarayıcıların Bağlantısını Kes",
+    toast_paired: "Tarayıcı eklentisi bağlandı",
+    toast_pairing_reset: "Tüm tarayıcıların bağlantısı kesildi. Tekrar eşleştirmek için eklentide Bağlan'a tıklayın.",
     toast_all_done: "Tüm indirmeler tamamlandı",
     update_pill: (v) => `v${v} Güncelle`,
     update_up_to_date: (v) => `Güncel (v${v})`,
@@ -365,6 +381,10 @@ const els = {
   setAutoCheck: document.getElementById("setAutoCheck"),
   settingsUpdateStatus: document.getElementById("settingsUpdateStatus"),
   bridgeInfo: document.getElementById("bridgeInfo"),
+  pairDialog: document.getElementById("pairDialog"),
+  pairForm: document.getElementById("pairForm"),
+  pairOrigin: document.getElementById("pairOrigin"),
+  resetPairingBtn: document.getElementById("resetPairingBtn"),
   checkUpdateBtn: document.getElementById("checkUpdateBtn"),
   updateDialog: document.getElementById("updateDialog"),
   updateVersionLine: document.getElementById("updateVersionLine"),
@@ -951,6 +971,36 @@ for (const dlg of document.querySelectorAll("dialog")) {
   });
 }
 
+els.pairForm.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const approve = e.submitter?.value === "allow";
+  answerPairRequest(approve);
+  els.pairDialog.close("");
+});
+
+els.pairDialog.addEventListener("cancel", () => answerPairRequest(false));
+
+async function answerPairRequest(approve) {
+  const id = state.pairRequestId;
+  state.pairRequestId = null;
+  if (!id) return;
+  try {
+    await invoke("bridge_pair_respond", { requestId: id, approve });
+    if (approve) showToast(dict().toast_paired);
+  } catch (err) {
+    showToast(String(err));
+  }
+}
+
+els.resetPairingBtn.addEventListener("click", async () => {
+  try {
+    await invoke("bridge_reset_pairing");
+    showToast(dict().toast_pairing_reset);
+  } catch (err) {
+    showToast(String(err));
+  }
+});
+
 els.openAddBtn.addEventListener("click", () => openAddDialog());
 els.emptyAddBtn.addEventListener("click", () => openAddDialog());
 els.probeBtn.addEventListener("click", runProbe);
@@ -1336,6 +1386,16 @@ async function init() {
           : null;
         if (els.addDialog.open) els.addDialog.close("");
         openAddDialog(p.url, p.file_name || "", headers);
+      });
+
+      await tauriEvent.listen("bridge-pair-request", (event) => {
+        const p = event.payload;
+        if (!p?.request_id) return;
+        // A newer request replaces an unanswered one; the old one simply expires.
+        if (els.pairDialog.open) els.pairDialog.close("");
+        state.pairRequestId = p.request_id;
+        els.pairOrigin.textContent = p.origin || "";
+        els.pairDialog.showModal();
       });
 
       await tauriEvent.listen("tray-open-add", () => {
